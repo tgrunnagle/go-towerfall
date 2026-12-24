@@ -46,6 +46,7 @@ from bot.training.registry.model_metadata import (
     NetworkArchitecture,
     OpponentEvaluation,
     PlayCounts,
+    RecipeVersion,
     TrainingMetrics,
 )
 from bot.training.registry.model_registry import (
@@ -69,6 +70,7 @@ __all__ = [
     "NetworkArchitecture",
     "OpponentEvaluation",
     "PlayCounts",
+    "RecipeVersion",
     # Storage
     "StorageBackend",
     "RegistryIndex",

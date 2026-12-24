@@ -242,7 +242,9 @@ class NetworkArchitecture(BaseModel):
         action_size: Total number of action logits: the number of discrete
             actions for a native model, the sum of `action_dims` for an SB3 model
         action_dims: Choices per action component (SB3 models only)
-        hidden_size: Size of shared feature extractor layers (native models)
+        hidden_size: Size of shared feature extractor layers (native models). An SB3
+            model keeps the defaults of this and the next two, which do not describe
+            it; its layers are in the metadata's hyperparameters (`network`)
         actor_hidden: Size of actor head hidden layer (native models)
         critic_hidden: Size of critic head hidden layer (native models)
     """
@@ -258,6 +260,23 @@ class NetworkArchitecture(BaseModel):
     actor_hidden: int = Field(gt=0, default=128, description="Actor hidden layer size")
     critic_hidden: int = Field(
         gt=0, default=128, description="Critic hidden layer size"
+    )
+
+
+class RecipeVersion(BaseModel):
+    """Which recipe trained a model: the settings of the champion pipeline's config
+    that decide how its models are trained (see `bot.training.recipe`).
+
+    Attributes:
+        version: The number the config gives its recipe
+        fingerprint: SHA-256 of the recipe's settings, in hex
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    version: int = Field(ge=1, description="The config's recipe_version")
+    fingerprint: str = Field(
+        pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the recipe's settings"
     )
 
 
@@ -297,6 +316,9 @@ class ModelMetadata(BaseModel):
         champion: The champion's number among the champions of its difficulty,
             from 0; None for a model that is not a champion, and in metadata
             written before it existed
+        recipe: The recipe that trained the model, for a champion pipeline's
+            snapshots and champions; None for a model trained without one, and in
+            metadata written before it existed
     """
 
     model_config = ConfigDict(frozen=True)
@@ -338,6 +360,9 @@ class ModelMetadata(BaseModel):
     )
     champion: int | None = Field(
         default=None, ge=0, description="Champion number within its difficulty"
+    )
+    recipe: RecipeVersion | None = Field(
+        default=None, description="The recipe that trained the model, if versioned"
     )
 
     @property

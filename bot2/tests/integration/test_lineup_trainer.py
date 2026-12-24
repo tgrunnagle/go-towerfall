@@ -1,4 +1,5 @@
-"""Integration tests for the lineup trainer against a real server (issue #388).
+"""Integration tests for the lineup trainer, and the champion pipeline that runs it,
+against a real server (issues #388 and #504).
 
 The server must run with TRAINING_STEP_API_ENABLED=true (`task compose` sets it).
 Worker processes step stepped rooms on it, in a registry of untrained models of the
@@ -11,6 +12,13 @@ from pathlib import Path
 import pytest
 import yaml
 
+from bot.training.champion_pipeline import (
+    CHAMPIONS_DIR,
+    ChampionPipeline,
+    PipelineConfig,
+    PipelineExit,
+    lineup_trainer_factory,
+)
 from bot.training.lineups import trainer as trainer_module
 from bot.training.lineups.spec import load_spec
 from bot.training.lineups.trainer import LineupTrainer
@@ -76,6 +84,63 @@ class TestLineupTrainer:
         assert result.checkpoint is not None and result.checkpoint.is_file()
         assert trainer.env is not None
         assert not any(process.is_alive() for process in trainer.env.processes)
+
+    @requires_server
+    def test_pipeline_snapshots_record_the_recipe(
+        self, server_url: str, tmp_path: Path
+    ) -> None:
+        """AC1.4 of #504: a short pipeline run from a new network registers a snapshot
+        whose metadata on disk holds the config's recipe version and fingerprint, and
+        the champion it becomes, by a gate that any result passes, keeps them."""
+        episodes = 2
+        config = PipelineConfig.model_validate(
+            {
+                "recipe_version": 3,
+                "difficulties": [{"name": "easy", "decision_steps": 6}],
+                "champions_per_lineage": 1,
+                "budget_decisions": 10_000,
+                "scenarios": {"maps": ["default"]},
+                "gate": {
+                    "thresholds": dict.fromkeys(
+                        ("rule_based", "crowd", "per_map", "per_switch"), 0
+                    ),
+                    "episodes": {
+                        "rule_based": episodes,
+                        "rule_based_main": 8,
+                        "crowd": episodes,
+                    },
+                    "num_envs": 2,
+                },
+                "challenger": {
+                    "network": {"hidden_sizes": [16, 16]},
+                    "rooms_per_worker": ROOMS,
+                    "learning_rate": {"start": 3.0e-4},
+                    "entropy": {"start": 0.01, "end": 0.003},
+                    "ppo": {"n_steps": N_STEPS, "batch_size": 80},
+                    "max_episode_steps": 30,
+                    "snapshot_interval": 1,
+                },
+            }
+        )
+        pipeline = ChampionPipeline(
+            config,
+            tmp_path,
+            lineup_trainer_factory(server_url, "cpu"),
+            difficulty="easy",
+        )
+
+        assert pipeline.run() == PipelineExit.COMPLETE
+
+        recipe = config.recipe("easy")
+        assert recipe.version == 3
+        scratch = pipeline.run_dir(0) / "registry"
+        for registry in (scratch, tmp_path / CHAMPIONS_DIR):
+            [metadata] = ModelRegistry(registry).list_models()
+            assert metadata.recipe == recipe
+            assert metadata.hyperparameters["network"]["hidden_sizes"] == [16, 16]
+        assert [r and r.fingerprint for r in pipeline.lineage.recipes] == [
+            recipe.fingerprint
+        ]
 
     @pytest.mark.slow
     @requires_server

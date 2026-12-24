@@ -17,7 +17,8 @@ share --out at the same time, each against its own game server: they share its
 champions registry, and each keeps its state, lock and STOP file in
 <out>/<difficulty>/. A file named STOP there stops that difficulty's current run,
 which saves a checkpoint, and its pipeline after it. Remove it and continue with
---resume.
+--resume. Raise the config's recipe_version when the settings its models are trained
+with change: a lineage refuses changed settings under the same version.
 
 Exits 0 when the lineage has its champion 0, 1 when it ended without one, 2 on an
 error in the config, the arguments or the output directory, and 3 when stopped.

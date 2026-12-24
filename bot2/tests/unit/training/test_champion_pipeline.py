@@ -1,4 +1,4 @@
-"""Unit tests for the champion pipeline (issues #427 and #474).
+"""Unit tests for the champion pipeline (issues #427, #474 and #504).
 
 Challenger runs are fakes (`pipeline_fakes`): each registers scripted snapshots
 in its scratch registry, writes their gate reports and checkpoints, and passes,
@@ -15,6 +15,7 @@ Tests cover:
 - Pipelines of different difficulties in one output directory, at once
 - Resume: a champion registered and not recorded, a run killed mid-way, STOP,
   the lock that refuses a second pipeline of a difficulty, and the state refused
+- The recipe: what records it, and which changes to it a start refuses
 """
 
 import functools
@@ -22,6 +23,8 @@ import importlib.util
 import json
 import logging
 import os
+import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -31,12 +34,16 @@ from typing import Any
 import filelock
 import pytest
 import yaml
+from typer.testing import CliRunner
 
+from bot.cli.main import app
+from bot.cli.utils.output import console
 from bot.training.champion_pipeline import (
     CHAMPIONS_DIR,
     LINEAGE_FILE,
     LOCK_FILE,
     SEQUENTIAL_PIPELINE_FILE,
+    SPEC_FILE,
     ChallengerRun,
     ChampionPipeline,
     PipelineConfig,
@@ -50,7 +57,13 @@ from bot.training.champion_pipeline import (
     load_pipeline_config,
 )
 from bot.training.lineups.trainer import GATES_DIR, STOP_FILE, LineupTrainer
-from bot.training.registry import ModelMetadata, ModelRegistry
+from bot.training.recipe import recipe_settings
+from bot.training.registry import (
+    Difficulty,
+    ModelMetadata,
+    ModelRegistry,
+    RecipeVersion,
+)
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.training.gate_fakes import (
     ScriptedGates,
@@ -88,6 +101,7 @@ def config_values(
 ) -> dict[str, Any]:
     steps = {"easy": 6, "medium": 3, "hard": 1}
     values: dict[str, Any] = {
+        "recipe_version": 1,
         "difficulties": [{"name": d, "decision_steps": steps[d]} for d in difficulties],
         "champions_per_lineage": champions_per_lineage,
         "budget_decisions": 1000,
@@ -133,6 +147,34 @@ def champions(out: Path) -> list[ModelMetadata]:
 
 def lineage(out: Path, difficulty: str = "easy") -> dict[str, Any]:
     return json.loads((out / difficulty / LINEAGE_FILE).read_text(encoding="utf-8"))
+
+
+def expected_recipes(
+    champions: int, difficulty: Difficulty = "easy"
+) -> list[dict[str, Any]]:
+    """The recipes lineage.json holds after a test pipeline's champions: the config's
+    version, one fingerprint, and each run's settings, whose spec names a network for
+    champion 0 only."""
+    config = make_config(difficulties=ALL)
+    recipe = config.recipe(difficulty).model_dump()
+    settings = recipe_settings(config.recipe_spec(difficulty))
+    later = {name: value for name, value in settings.items() if name != "network"}
+    return [{**recipe, "settings": later if k else settings} for k in range(champions)]
+
+
+def forget_recipes(out: Path, difficulty: str = "easy") -> None:
+    """Make a difficulty's lineage, runs and champions ones written before recipes
+    were recorded."""
+    files = [out / difficulty / LINEAGE_FILE, *out.glob("**/metadata.json")]
+    for path in files:
+        values = json.loads(path.read_text(encoding="utf-8"))
+        values.pop("recipes", None)
+        values.pop("recipe", None)
+        path.write_text(json.dumps(values), encoding="utf-8")
+    for path in (out / difficulty).glob(f"*/{SPEC_FILE}"):
+        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+        del values["recipe"]
+        path.write_text(yaml.safe_dump(values), encoding="utf-8")
 
 
 def ship_models(directory: Path) -> tuple[ModelRegistry, list[str]]:
@@ -187,6 +229,45 @@ def run_script(*args: str, timeout: float = 300) -> subprocess.CompletedProcess[
     )
 
 
+class ScriptHere:
+    """`scripts/train_pipeline.py` run in this process, on fake runs."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        import torch
+
+        # The script tunes the process; keep this one as it is.
+        monkeypatch.setattr(torch, "set_num_threads", lambda n: None)
+        monkeypatch.setattr(logging, "basicConfig", lambda **kwargs: None)
+        self._monkeypatch = monkeypatch
+        self._config = tmp_path / "pipeline.yaml"
+
+    def __call__(
+        self, values: dict[str, Any], out: Path, trainers: TrainerFactory, *flags: str
+    ) -> int:
+        """The script's exit code for an easy pipeline of a config's values."""
+        import bot.training.champion_pipeline as champion_pipeline
+
+        self._config.write_text(yaml.safe_dump(values), encoding="utf-8")
+        argv = ["train_pipeline.py", str(self._config), "--difficulty", "easy"]
+        argv += ["--url", "http://fake", "--out", str(out), *flags]
+        self._monkeypatch.setattr(
+            champion_pipeline, "lineup_trainer_factory", lambda url, device: trainers
+        )
+        self._monkeypatch.setattr(sys, "argv", argv)
+        spec = importlib.util.spec_from_file_location(
+            "train_pipeline", _BOT2 / "scripts" / "train_pipeline.py"
+        )
+        assert spec is not None and spec.loader is not None
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        return script.main()
+
+
+@pytest.fixture
+def script_here(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ScriptHere:
+    return ScriptHere(monkeypatch, tmp_path)
+
+
 class TestPipelineConfig:
     @pytest.mark.parametrize(
         ("change", "field"),
@@ -221,6 +302,7 @@ class TestPipelineConfig:
             (lambda v: v["gate"].update(colour="red"), "gate.colour"),
             (lambda v: v["challenger"].update(lineups=[]), "challenger.lineups"),
             (lambda v: v["challenger"].update(seed=1), "challenger.seed"),
+            (lambda v: v["challenger"].update(recipe={}), "challenger.recipe"),
             (
                 lambda v: v["challenger"].update(init_model_id="ppo_gen_000"),
                 "challenger.init_model_id",
@@ -257,6 +339,21 @@ class TestPipelineConfig:
         assert field in str(error.value)
         assert str(path) in str(error.value)
 
+    @pytest.mark.parametrize("version", [None, 0, -1, 1.5, "1", True])
+    def test_recipe_version_required(self, tmp_path: Path, version: Any) -> None:
+        """AC2.4 of #504: a config without recipe_version, or with one that is not an
+        integer from 1, is refused naming the field."""
+        values = config_values()
+        del values["recipe_version"]
+        if version is not None:
+            values["recipe_version"] = version
+        path = tmp_path / "pipeline.yaml"
+        path.write_text(yaml.safe_dump(values), encoding="utf-8")
+        with pytest.raises(PipelineConfigError) as error:
+            load_pipeline_config(path)
+        assert "1 validation error" in str(error.value)
+        assert "\nrecipe_version\n" in str(error.value)
+
     def test_decision_steps_bound(self) -> None:
         """AC2.7: 12 steps of 4 ticks (48) fits in 50; 13 does not."""
         values = config_values(("easy",))
@@ -286,6 +383,7 @@ class TestPipelineConfig:
             ("hard", 1),
         ]
         assert [d.decision_ticks for d in config.difficulties] == [24, 12, 4]
+        assert config.recipe_version == 1
         assert config.champions_per_lineage == 5
         assert config.budget_decisions == 30_000_000
         spec = config.challenger_spec("easy", 0, [], 0)
@@ -601,6 +699,7 @@ class TestChampionPipeline:
             "champions": [m.model_id for m in promoted],
             "end": "complete",
             "start_models": [],
+            "recipes": expected_recipes(3),
         }
 
     def test_trains_one_difficulty(self, tmp_path: Path) -> None:
@@ -689,6 +788,7 @@ class TestChampionPipeline:
             "champions": [],
             "end": "failed",
             "start_models": [],
+            "recipes": [],
         }
         assert lineage(tmp_path, "hard")["end"] == "complete"
         assert len(lineage(tmp_path, "hard")["champions"]) == 2
@@ -702,6 +802,7 @@ class TestChampionPipeline:
             "champions": [],
             "end": None,
             "start_models": [],
+            "recipes": [],
         }
 
     def test_promotion(self, tmp_path: Path) -> None:
@@ -751,7 +852,7 @@ class TestChampionPipeline:
         meet.mkdir()
         out = tmp_path / "out"
         values = config_values(ALL, champions_per_lineage=3)
-        pair = {"easy": "medium", "medium": "easy"}
+        pair: dict[Difficulty, Difficulty] = {"easy": "medium", "medium": "easy"}
         processes = [
             start_pipeline_process(
                 values, out, difficulty, promote_with=(meet, pair[difficulty])
@@ -777,6 +878,7 @@ class TestChampionPipeline:
                 "champions": [m.model_id for m in own],
                 "end": "complete",
                 "start_models": [],
+                "recipes": expected_recipes(3, difficulty),
             }
             for k in range(3):
                 assert (out / CHAMPIONS_DIR / f"{difficulty}-{k}.json").is_file()
@@ -981,6 +1083,7 @@ class TestChampionPipeline:
             "champions": [],
             "end": None,
             "start_models": [],
+            "recipes": [],
         }
 
     def test_run_without_checkpoint_starts_again(self, tmp_path: Path) -> None:
@@ -1116,6 +1219,8 @@ class TestChampionPipeline:
             "easy-champion-0"
         ]
         assert scratch[0].decision_ticks == 24
+        config = make_config(champions_per_lineage=1, budget_decisions=3000)
+        assert scratch[0].recipe == config.recipe("easy")
         assert gates.decision_steps == [6]
         assert (run.directory / GATES_DIR / f"{scratch[0].model_id}.json").is_file()
         # Four lineups of two rooms: rollouts of 800, so the first snapshot at 1,600.
@@ -1132,6 +1237,22 @@ class TestChampionPipeline:
         assert len(runs) == 1
         [champion] = champions(tmp_path)
         assert (champion.difficulty, champion.champion) == ("easy", 0)
+        assert champion.recipe == config.recipe("easy")
+
+        # The network a real run records is the one a later start is held to.
+        values = config_values(champions_per_lineage=2, recipe_version=2)
+        values["challenger"]["network"] = {"hidden_sizes": [32], "activation": "tanh"}
+        with pytest.raises(
+            PipelineStateError, match=r"hidden_sizes \[64, 64\] -> \[32\]"
+        ):
+            ChampionPipeline(
+                PipelineConfig.model_validate(values),
+                tmp_path,
+                recording,
+                difficulty="easy",
+                resume=True,
+            ).run()
+        assert len(runs) == 1
 
         # A STOP in the difficulty's directory stops the real run of the next
         # champion, which is outside the run's own directory.
@@ -1193,7 +1314,7 @@ class TestChampionPipeline:
     def test_script_reports_its_lineage(
         self,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        script_here: ScriptHere,
         capsys: pytest.CaptureFixture[str],
         plans: dict[tuple[str, int], Plan],
         code: PipelineExit,
@@ -1201,44 +1322,9 @@ class TestChampionPipeline:
     ) -> None:
         """The script, run in this process on fake runs, prints its one lineage's
         champions and end and exits with the lineage's code."""
-        import torch
-
-        import bot.training.champion_pipeline as champion_pipeline
-
-        config = tmp_path / "pipeline.yaml"
-        values = config_values(ALL, champions_per_lineage=2)
-        config.write_text(yaml.safe_dump(values), encoding="utf-8")
         out = tmp_path / "out"
-        monkeypatch.setattr(
-            champion_pipeline,
-            "lineup_trainer_factory",
-            lambda url, device: FakeTrainers(plans),
-        )
-        # The script tunes the process; keep this one as it is.
-        monkeypatch.setattr(torch, "set_num_threads", lambda n: None)
-        monkeypatch.setattr(logging, "basicConfig", lambda **kwargs: None)
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                "train_pipeline.py",
-                str(config),
-                "--difficulty",
-                "easy",
-                "--url",
-                "http://fake",
-                "--out",
-                str(out),
-            ],
-        )
-        spec = importlib.util.spec_from_file_location(
-            "train_pipeline", _BOT2 / "scripts" / "train_pipeline.py"
-        )
-        assert spec is not None and spec.loader is not None
-        script = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(script)
-
-        assert script.main() == code
+        values = config_values(ALL, champions_per_lineage=2)
+        assert script_here(values, out, FakeTrainers(plans)) == code
         champion_ids = lineage(out)["champions"]
         printed = capsys.readouterr().out.strip().splitlines()[-1]
         assert printed == (
@@ -1289,3 +1375,335 @@ class TestChampionPipeline:
         )
         assert code == PipelineExit.COMPLETE
         assert not (out / "hard").exists()
+
+    def test_champions_carry_the_recipe(self, tmp_path: Path) -> None:
+        """AC1.1 of #504: champions 0 and 1 carry the config's version and one
+        fingerprint, as every snapshot of their runs does, although the runs' seeds,
+        steps and lineups differ."""
+        trainers = FakeTrainers()
+        code, pipeline = run_pipeline(
+            tmp_path, trainers, champions_per_lineage=2, recipe_version=7
+        )
+        assert code == PipelineExit.COMPLETE
+        zero, one = champions(tmp_path)
+        assert zero.recipe is not None and zero.recipe.version == 7
+        assert zero.recipe == one.recipe == pipeline.config.recipe("easy")
+
+        first, second = (run.spec_file.spec for run in trainers.runs)
+        assert first.seed != second.seed
+        assert first.stop_step != second.stop_step
+        assert first.lineups != second.lineups
+        assert first.recipe == second.recipe == zero.recipe
+        for run in trainers.runs:
+            snapshots = ModelRegistry(run.registry_path).list_models()
+            assert len(snapshots) >= 2
+            assert {m.recipe for m in snapshots} == {zero.recipe}
+        # Another difficulty decides at another interval, so has another recipe.
+        config = make_config(difficulties=ALL)
+        assert config.recipe("easy").fingerprint != config.recipe("hard").fingerprint
+
+    @pytest.mark.parametrize(
+        ("change", "run", "message"),
+        [
+            pytest.param({}, "unfinished", None, id="same"),
+            pytest.param({}, "none", None, id="same-no-run"),
+            pytest.param(
+                {"learning_rate": {"start": 1.0e-3}},
+                "unfinished",
+                "learning_rate.start: 0.0003 -> 0.001",
+                id="other-settings",
+            ),
+            pytest.param(
+                {"learning_rate": {"start": 1.0e-3}},
+                "none",
+                "learning_rate.start: 0.0003 -> 0.001",
+                id="other-settings-no-run",
+            ),
+            pytest.param(
+                {"recipe_version": 2}, "none", "2 is lower than 3", id="lower"
+            ),
+            pytest.param(
+                {"recipe_version": 2, "learning_rate": {"start": 1.0e-3}},
+                "unfinished",
+                "2 is lower than 3",
+                id="lower-other-settings",
+            ),
+            pytest.param(
+                {"recipe_version": 4, "learning_rate": {"start": 1.0e-3}},
+                "none",
+                None,
+                id="higher",
+            ),
+            pytest.param(
+                {"recipe_version": 4, "learning_rate": {"start": 1.0e-3}},
+                "unfinished",
+                "challenger-1",
+                id="higher-unfinished",
+            ),
+            pytest.param(
+                {"network": {"hidden_sizes": [64, 128]}},
+                "none",
+                "network: hidden_sizes [64, 64] -> [64, 128]",
+                id="network",
+            ),
+            pytest.param(
+                {"recipe_version": 4, "network": {"hidden_sizes": [64, 128]}},
+                "none",
+                "network: hidden_sizes [64, 64] -> [64, 128]",
+                id="higher-network",
+            ),
+            pytest.param(
+                {"learning_rate": {"start": 1.0e-3}},
+                "unversioned",
+                None,
+                id="before-versions",
+            ),
+            pytest.param(
+                {"network": {"hidden_sizes": [64, 128]}},
+                "unversioned",
+                "network: hidden_sizes [64, 64] -> [64, 128]",
+                id="before-versions-network",
+            ),
+        ],
+    )
+    def test_recipe_changes(
+        self,
+        tmp_path: Path,
+        script_here: ScriptHere,
+        capsys: pytest.CaptureFixture[str],
+        change: dict[str, Any],
+        run: str,
+        message: str | None,
+    ) -> None:
+        """AC2.1 of #504: what a start with each kind of changed recipe gives, on a
+        lineage of version 3 with a champion 0 and champion 1's run unfinished, not
+        there, or unversioned with the whole lineage. A refusal exits 2 with no run
+        started and lineage.json unchanged."""
+        out = tmp_path / "out"
+        run_pipeline(
+            out,
+            FakeTrainers({("easy", 1): Plan([False], end="stop")}),
+            recipe_version=3,
+        )
+        run_dir = out / "easy" / "challenger-1"
+        if run == "none":
+            shutil.rmtree(run_dir)
+        elif run == "unversioned":
+            forget_recipes(out)
+        [champion] = champions(out)
+        path = out / "easy" / LINEAGE_FILE
+        before = path.read_bytes()
+
+        values = config_values(recipe_version=change.get("recipe_version", 3))
+        for name in ("learning_rate", "network"):
+            values["challenger"][name].update(change.get(name, {}))
+        trainers = FakeTrainers()
+        code = script_here(values, out, trainers, "--resume")
+
+        if message is not None:
+            assert code == PipelineExit.ERROR == 2
+            assert message in capsys.readouterr().err
+            assert trainers.runs == []
+            assert path.read_bytes() == before
+            assert champions(out) == [champion]
+            return
+        assert code == PipelineExit.COMPLETE
+        assert [r.champion for r in trainers.runs] == [1, 2]
+        assert (trainers.runs[0].resume is None) == (run == "none")
+        recipe = PipelineConfig.model_validate(values).recipe("easy")
+        held = [m.recipe for m in champions(out)]
+        assert held[0] == champion.recipe
+        assert held[1] == (None if run == "unversioned" else recipe)
+        assert held[2] == recipe
+        assert [
+            r and RecipeVersion(version=r["version"], fingerprint=r["fingerprint"])
+            for r in lineage(out)["recipes"]
+        ] == held
+
+    def test_refusal_names_the_change(self, tmp_path: Path) -> None:
+        """AC2.2 of #504: a learning rate changed from 1.5e-4 to 3.0e-4 under one
+        version is refused naming the setting and both values, and nothing that did
+        not change; so are a setting removed, back at its default, and one set."""
+        values = config_values()
+        values["challenger"]["learning_rate"]["start"] = 1.5e-4
+        plans = {("easy", 1): Plan([False], end="stop")}
+
+        def pipeline(trainers: FakeTrainers, resume: bool = False) -> ChampionPipeline:
+            return ChampionPipeline(
+                PipelineConfig.model_validate(values),
+                tmp_path,
+                trainers,
+                difficulty="easy",
+                resume=resume,
+            )
+
+        assert pipeline(FakeTrainers(plans)).run() == PipelineExit.STOPPED
+        values["challenger"]["learning_rate"]["start"] = 3.0e-4
+        with pytest.raises(PipelineStateError) as error:
+            pipeline(FakeTrainers(), resume=True).run()
+        assert "version 1: learning_rate.start: 0.00015 -> 0.0003. " in str(error.value)
+
+        values["challenger"]["learning_rate"]["start"] = 1.5e-4
+        del values["challenger"]["free_for_all_reward"]["kill_reward"]
+        values["scenarios"] = {"spikes": "off"}
+        with pytest.raises(PipelineStateError) as error:
+            pipeline(FakeTrainers(), resume=True).run()
+        assert (
+            "version 1: free_for_all_reward.kill_reward: 0.3 -> 1.0; "
+            'scenarios.spikes: "either" -> "off". '
+        ) in str(error.value)
+
+    def test_resumes_an_unversioned_lineage(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC2.3 of #504: a lineage written before recipes were recorded resumes from
+        its newest checkpoint, keeps its champions, and lists them as unversioned,
+        the resumed run's too, whose settings nothing recorded; the next champion
+        records the recipe."""
+        plans = {("easy", 1): Plan([False, False], end="stop")}
+        code, _ = run_pipeline(tmp_path, FakeTrainers(plans))
+        assert code == PipelineExit.STOPPED
+        forget_recipes(tmp_path)
+        [zero] = champions(tmp_path)
+        assert zero.recipe is None
+        assert "recipes" not in lineage(tmp_path)
+
+        trainers = FakeTrainers()
+        code, pipeline = run_pipeline(tmp_path, trainers, resume=True)
+        assert code == PipelineExit.COMPLETE
+        run_dir = tmp_path / "easy" / "challenger-1"
+        # Champion 0 at 200 steps; snapshots at 300 and 400, a checkpoint at 500.
+        assert trainers.runs[0].resume == run_dir / "checkpoint_500.zip"
+        held = champions(tmp_path)
+        assert held[0] == zero
+        assert lineage(tmp_path)["champions"] == [m.model_id for m in held]
+        assert lineage(tmp_path)["recipes"] == [None, None, expected_recipes(3)[2]]
+        assert held[2].recipe == pipeline.config.recipe("easy")
+
+        monkeypatch.setattr(console, "_width", 200)
+        monkeypatch.setattr(console, "_height", 50)
+        registry = str(tmp_path / CHAMPIONS_DIR)
+        listed = CliRunner().invoke(app, ["model", "list", "--registry", registry])
+        rows = {
+            m.model_id: next(
+                re.split("[│┃]", line)
+                for line in listed.stdout.splitlines()
+                if m.model_id in line
+            )
+            for m in held
+        }
+        versions = [[c.strip() for c in rows[m.model_id]][5] for m in held]
+        assert versions == ["unversioned", "unversioned", "1"]
+
+    def test_passed_run_keeps_its_recipe(self, tmp_path: Path) -> None:
+        """A run that passed and was not promoted is not unfinished: with a higher
+        version it is promoted under the recipe it trained with, and the next
+        champion records the new one. Without one, a changed setting is refused."""
+
+        def kill_promotion(*args: Any, **kwargs: Any) -> str:
+            raise Killed
+
+        pipeline = ChampionPipeline(
+            make_config(), tmp_path, FakeTrainers(), difficulty="easy"
+        )
+        pipeline._promote = kill_promotion  # type: ignore[method-assign]
+        with pytest.raises(Killed):
+            pipeline.run()
+
+        challenger = {**template(), "max_episode_steps": 6}
+        trainers = FakeTrainers()
+        with pytest.raises(PipelineStateError, match="max_episode_steps: 5 -> 6"):
+            run_pipeline(tmp_path, trainers, resume=True, challenger=challenger)
+        assert trainers.runs == []
+
+        code, _ = run_pipeline(
+            tmp_path, trainers, resume=True, challenger=challenger, recipe_version=2
+        )
+        assert code == PipelineExit.COMPLETE
+        assert [r.champion for r in trainers.runs] == [1, 2]
+        assert [m.recipe and m.recipe.version for m in champions(tmp_path)] == [1, 2, 2]
+        assert lineage(tmp_path)["recipes"][0] == expected_recipes(1)[0]
+
+    def test_run_without_checkpoint_is_not_unfinished(self, tmp_path: Path) -> None:
+        """A run that saved no checkpoint, which starts again on --resume, does not
+        stand in the way of a higher version, nor of a changed setting that no
+        champion was trained with."""
+        with pytest.raises(Killed):
+            run_pipeline(tmp_path, FakeTrainers({("easy", 0): Plan([], end="kill")}))
+        for checkpoint in tmp_path.glob("easy/challenger-0/checkpoint_*.zip"):
+            checkpoint.unlink()
+        challenger = {**template(), "max_episode_steps": 6}
+        trainers = FakeTrainers()
+        code, _ = run_pipeline(tmp_path, trainers, resume=True, challenger=challenger)
+        assert code == PipelineExit.COMPLETE
+        assert trainers.runs[0].spec_file.spec.max_episode_steps == 6
+
+    @pytest.mark.parametrize("runs_kept", [True, False])
+    def test_removed_lineage_is_held_to_its_champions(
+        self, tmp_path: Path, runs_kept: bool
+    ) -> None:
+        """With lineage.json removed, to train a complete lineage further, its
+        champions' recipe is read from the registry, and its settings from their
+        runs where those are still there."""
+        run_pipeline(tmp_path, FakeTrainers(), champions_per_lineage=1)
+        (tmp_path / "easy" / LINEAGE_FILE).unlink()
+        if not runs_kept:
+            shutil.rmtree(tmp_path / "easy" / "challenger-0")
+        challenger = {**template(), "max_episode_steps": 6}
+        trainers = FakeTrainers()
+        change = "max_episode_steps: 5 -> 6" if runs_kept else "were not recorded"
+        with pytest.raises(PipelineStateError, match=change):
+            run_pipeline(tmp_path, trainers, challenger=challenger)
+        assert trainers.runs == []
+        assert not (tmp_path / "easy" / LINEAGE_FILE).exists()
+
+        code, _ = run_pipeline(tmp_path, trainers, champions_per_lineage=2)
+        assert code == PipelineExit.COMPLETE
+        assert [r.champion for r in trainers.runs] == [1]
+
+    @pytest.mark.parametrize(
+        ("version", "network", "message"),
+        [
+            (1, [32], r"hidden_sizes \[64, 64\] -> \[32\]"),
+            (1, [64, 64], "1 is lower than 2"),
+            (2, [64, 64], "were not recorded"),
+            (3, [64, 64], None),
+        ],
+    )
+    def test_start_models_are_held_to_their_recipe(
+        self, tmp_path: Path, version: int, network: list[int], message: str | None
+    ) -> None:
+        """Start models are a lineage's first champions: one of another network, or
+        whose recipe the config does not follow, is refused before it is copied."""
+        shipped = ModelRegistry(tmp_path / "shipped")
+        ids = [
+            add_sb3_model(
+                shipped,
+                seed=seed,
+                decision_ticks=24,
+                recipe=RecipeVersion(version=2, fingerprint="0" * 64),
+                hyperparameters={"network": {"hidden_sizes": [64, 64]}},
+            )
+            for seed in range(2)
+        ]
+        values = config_values(recipe_version=version)
+        values["difficulties"][0]["start_models"] = ids
+        values["challenger"]["network"]["hidden_sizes"] = network
+        out = tmp_path / "out"
+        trainers = FakeTrainers()
+        pipeline = ChampionPipeline(
+            PipelineConfig.model_validate(values),
+            out,
+            trainers,
+            difficulty="easy",
+            shipped_models=shipped.registry_path,
+        )
+        if message is not None:
+            with pytest.raises(PipelineStateError, match=message):
+                pipeline.run()
+            assert trainers.runs == []
+            assert champions(out) == []
+            assert not (out / "easy" / LINEAGE_FILE).exists()
+            return
+        assert pipeline.run() == PipelineExit.COMPLETE
+        assert [m.recipe and m.recipe.version for m in champions(out)] == [2, 2, 3]

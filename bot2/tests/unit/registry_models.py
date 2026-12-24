@@ -7,6 +7,7 @@ from bot.training.registry import (
     Difficulty,
     ModelRegistry,
     OpponentEvaluation,
+    RecipeVersion,
     TrainingMetrics,
 )
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
@@ -24,6 +25,8 @@ def add_sb3_model(
     decision_ticks: int = DEFAULT_TICKS_PER_STEP,
     difficulty: Difficulty | None = None,
     champion: int | None = None,
+    recipe: RecipeVersion | None = None,
+    hyperparameters: dict | None = None,
 ) -> str:
     """Register an untrained model, as the next generation if None, and return its ID."""
     model = PPO(
@@ -49,10 +52,11 @@ def add_sb3_model(
             average_deaths=0.0,
             kills_deaths_ratio=0.0,
         ),
-        hyperparameters={},
+        hyperparameters=hyperparameters or {},
         training_duration_seconds=0.0,
         evaluations=evaluations,
         decision_ticks=decision_ticks,
         difficulty=difficulty,
         champion=champion,
+        recipe=recipe,
     )

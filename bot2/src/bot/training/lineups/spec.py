@@ -8,8 +8,8 @@ rooms per worker, the room settings (maps, items, hazards and lava; see
 learner's decision steps, the planned and stop steps, the seed, the learning-rate
 and entropy schedules, PPO settings, the 1v1, free-for-all and team rewards, the
 snapshot and checkpoint intervals, the evaluation episodes, extra evaluations
-(with a teammate, in 2v2 rooms), the champion gate its snapshots must pass, and
-notes.
+(with a teammate, in 2v2 rooms), the champion gate its snapshots must pass, the
+recipe its snapshots record, and notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
 the rest against the run's registry: the models it names, their networks, and the
@@ -55,6 +55,7 @@ from bot.training.lineups.seats import (
     PoolSampling,
     seat_rule_based,
 )
+from bot.training.registry.model_metadata import RecipeVersion
 
 if TYPE_CHECKING:
     from bot.training.registry import ModelMetadata, ModelRegistry
@@ -356,6 +357,11 @@ class LineupSpec(RoomSettings):
     )
     gate: LineupGate | None = Field(
         None, description="The champion gate each snapshot must pass, if any"
+    )
+    recipe: RecipeVersion | None = Field(
+        None,
+        description="The recipe version and fingerprint its snapshots record, which "
+        "the champion pipeline sets; None for a run without one",
     )
 
     @model_validator(mode="after")
