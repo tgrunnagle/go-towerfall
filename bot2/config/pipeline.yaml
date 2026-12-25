@@ -14,6 +14,16 @@
 # server. touch <out>/<difficulty>/STOP stops that run (it saves a checkpoint) and
 # its pipeline; remove it and run again with --resume. Unknown keys are refused.
 
+# The number of this config's recipe: the settings that decide how its models are
+# trained, which are the network, PPO settings, schedules, rewards, opponent sampling,
+# scenarios and their episodes, item and lava settings, decision steps and episode
+# limit. Raise it by one when any of them changes, once no run is unfinished; every
+# model records it, and a lineage refuses changed settings under the same number. The
+# gate, seed, budget, rooms per worker, snapshot and checkpoint intervals, evaluation
+# settings and notes are not part of the recipe. A changed network needs a new lineage
+# too (another --out).
+recipe_version: 1
+
 # The difficulties a run may train (--difficulty names one). decision_steps counts
 # the rooms' 4-tick steps per decision: 4 x decision_steps ticks, at most 50 (1 s).
 # gate: values laid over the gate below for that difficulty only.
@@ -81,7 +91,7 @@ gate:
 
 # Every challenger run's lineup spec, without what the pipeline sets: its starting
 # model, lineups, seed, gate, decision steps, planned and stop steps (its start plus
-# budget_decisions) and scenarios. network is champion 0's new network; later
+# budget_decisions), scenarios and recipe. network is champion 0's new network; later
 # champions keep their starting champion's.
 challenger:
   network:

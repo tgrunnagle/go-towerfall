@@ -119,7 +119,7 @@ module's `initGame()`.
 | Change the reward or episode end | [bot/gym.md](bot/gym.md) | `bot2/src/bot/gym/reward.py`, `termination.py` |
 | Change training, self-play or opponents | [bot/training.md](bot/training.md) | `bot2/src/bot/training/orchestrator.py`, `self_play.py` |
 | Change the lineup trainer | [bot/lineups.md](bot/lineups.md) | `bot2/src/bot/training/lineups/` |
-| Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py` |
+| Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py`, `recipe.py` |
 | See or change which inputs a model uses (the hiding test) | [bot/hiding-test.md](bot/hiding-test.md) | `bot2/src/bot/training/hiding_test.py`, `bot2/src/bot/observation/input_groups.py` |
 | Change the balance evaluation | [bot/balance.md](bot/balance.md) | `bot2/src/bot/training/balance.py`, `bot2/config/balance.yaml` |
 | Change the model registry | [bot/registry.md](bot/registry.md) | `bot2/src/bot/training/registry/` |
@@ -190,6 +190,12 @@ Each term links to the section that defines it.
   ([lineup trainer](bot/lineups.md#lineup-trainer-traininglineups)).
 - **Lineage** and **challenger run**: the champions of one difficulty, and one lineup run that
   tries to produce the next champion ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
+- **Recipe** and **recipe version**: the settings that decide how a lineage's models are trained
+  (network, PPO settings, schedules, rewards, opponent sampling, scenarios and their episodes, item
+  and lava settings, decision steps and episode limit, but not the gate, seed, budget, room count,
+  snapshot and checkpoint intervals, evaluation settings or notes), and the number the pipeline
+  config gives them
+  ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
 - **Champion**, **champion gate** and **cell**: a model the champion pipeline promoted, the cells
   a model must all pass to become the next champion, and one measured rate in it
   ([evaluation](bot/evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)).

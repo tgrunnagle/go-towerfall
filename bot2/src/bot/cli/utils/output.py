@@ -12,6 +12,9 @@ from bot.training.registry.model_metadata import ModelFormat
 
 console = Console()
 
+UNVERSIONED = "unversioned"
+"""What stands for the recipe version of a model that records none."""
+
 
 def print_error(message: str) -> None:
     """Print an error message in red."""
@@ -62,17 +65,20 @@ def create_model_table(models: list[Any]) -> Table:
     Returns:
         Rich Table instance
     """
-    table = Table(title="Registered Models")
+    # Only the reward, timesteps and duration give way in a narrow terminal, so that
+    # the others are whole in 80 columns.
+    table = Table(title="Registered Models", collapse_padding=True, pad_edge=False)
     # Only a registry that holds champions shows the column, so others keep
     # their width.
     champions = any(m.difficulty is not None or m.champion is not None for m in models)
 
     table.add_column("Model ID", style="cyan", no_wrap=True)
-    table.add_column("Gen", justify="right", style="magenta")
+    table.add_column("Gen", justify="right", style="magenta", no_wrap=True)
     table.add_column("Format", no_wrap=True, min_width=6)
     if champions:
         table.add_column("Champion", no_wrap=True)
-    table.add_column("K/D Ratio", justify="right", style="green")
+    table.add_column("Recipe", no_wrap=True)
+    table.add_column("K/D", justify="right", style="green", no_wrap=True)
     table.add_column("Avg Reward", justify="right")
     table.add_column("Timesteps", justify="right")
     table.add_column("Duration", justify="right")
@@ -85,11 +91,12 @@ def create_model_table(models: list[Any]) -> Table:
             str(model.generation),
             str(model.format),
             *([_champion_cell(model)] if champions else []),
+            UNVERSIONED if model.recipe is None else str(model.recipe.version),
             f"{metrics.kills_deaths_ratio:.2f}",
             f"{metrics.average_reward:.2f}",
             f"{metrics.total_timesteps:,}",
             format_duration(model.training_duration_seconds),
-            format_timestamp(model.created_at),
+            model.created_at.strftime("%Y-%m-%d"),
         )
 
     return table
@@ -112,6 +119,22 @@ def _champion_lines(model: Any) -> str:
     return lines
 
 
+def _recipe_label(model: Any) -> str:
+    """A model's recipe version and fingerprint, or `unversioned`."""
+    if model.recipe is None:
+        return UNVERSIONED
+    return f"{model.recipe.version} (fingerprint {model.recipe.fingerprint})"
+
+
+def _hidden_sizes(model: Any) -> str:
+    """An SB3 model's hidden layer sizes, from its hyperparameters; `unknown` if they
+    do not record its network."""
+    sizes = (model.hyperparameters.get("network") or {}).get("hidden_sizes")
+    if isinstance(sizes, list):
+        return ", ".join(str(size) for size in sizes)
+    return "unknown" if sizes is None else str(sizes)
+
+
 def create_model_detail_panel(model: Any) -> Panel:
     """Create a detailed panel for a single model.
 
@@ -132,6 +155,7 @@ def create_model_detail_panel(model: Any) -> Panel:
 [bold]Opponent:[/bold] {model.opponent_model_id or "None (no model opponent)"}
 [bold]Code Commit:[/bold] {model.git_commit or "unknown"}
 [bold]Decision Interval:[/bold] {model.decision_interval_ms} ms{_champion_lines(model)}
+[bold]Recipe Version:[/bold] {_recipe_label(model)}
 
 [bold cyan]Performance Metrics[/bold cyan]
   K/D Ratio: {metrics.kills_deaths_ratio:.3f}
@@ -156,6 +180,8 @@ def create_model_detail_panel(model: Any) -> Panel:
   Hidden Size: {arch.hidden_size}
   Actor Hidden: {arch.actor_hidden}
   Critic Hidden: {arch.critic_hidden}"""
+    else:
+        content += f"\n  Hidden Sizes: {_hidden_sizes(model)}"
 
     if model.evaluations:
         content += "\n\n[bold cyan]Evaluations[/bold cyan]"

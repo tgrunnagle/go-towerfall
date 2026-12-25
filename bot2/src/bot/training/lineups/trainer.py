@@ -1082,6 +1082,7 @@ class LineupTrainer:
             notes=spec.notes,
             evaluations=[evaluation for evaluation, _ in evaluations],
             decision_ticks=spec.decision_ticks,
+            recipe=spec.recipe,
         )
         return state.registry.get_metadata(model_id)
 

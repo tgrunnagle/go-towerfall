@@ -19,6 +19,7 @@
 | Reference | Description |
 |-----------|-------------|
 | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) | `PipelineConfig`, `load_pipeline_config()`, `ChampionPipeline`, `challenger_lineups()` - The champion pipeline |
+| [recipe.py](../../../bot2/src/bot/training/recipe.py) | `NOT_RECIPE`, `recipe_settings()`, `recipe_fingerprint()`, `changed_settings()` - The recipe and its fingerprint |
 | [train_pipeline.py](../../../bot2/scripts/train_pipeline.py) | The script that runs a pipeline config |
 | [pipeline.yaml](../../../bot2/config/pipeline.yaml) | The pipeline config, with the defaults |
 
@@ -38,7 +39,8 @@ does. Its own terms:
   quiets `httpx`'s log to warnings).
 
 **The pipeline config** (`PipelineConfig`, read with `yaml.safe_load` and validated by Pydantic with
-`extra="forbid"`, `load_pipeline_config`) holds `difficulties` (the difficulties a run may train,
+`extra="forbid"`, `load_pipeline_config`) holds `recipe_version` (required, an integer from 1; see
+"The recipe" below), `difficulties` (the difficulties a run may train,
 each a `name`, `easy`, `medium` or `hard`, its `decision_steps`, optional `gate` values laid
 over the pipeline's gate for it only, and optional `start_models`), `champions_per_lineage` (default 5), `budget_decisions`
 (default 30,000,000), `seed` (default 0; a run's seed is `seed + 1000 × i + champion`, where `i` is
@@ -48,7 +50,7 @@ listing all three in that order it is 1,000 per difficulty before its own), `sce
 every gate draw), `gate` (the `GateConfig` defaults, without `scenarios`) and `challenger`, the
 template of every run's lineup spec: a lineup spec without the fields the pipeline sets
 (`init_model_id`, `lineups`, `seed`, `gate`, `decision_steps`, `planned_steps`, `stop_step`,
-`scenarios` and the fixed room settings it replaces), whose `network` is champion 0's new network.
+`scenarios`, `recipe` and the fixed room settings `scenarios` replaces), whose `network` is champion 0's new network.
 An unknown key, a difficulty outside the three, a difficulty listed twice, a `4 × decision_steps`
 above 50, a gate override that does not make a gate config, a template field the pipeline sets, or a
 template that does not make a valid spec for champion 0 or a later champion is refused with
@@ -69,13 +71,40 @@ held champion whose file is not a copy of the model at its number, and, for a `l
 the record (an older one), a list with a model not yet held. One listed twice, or more of them than
 `champions_per_lineage`, is a config error.
 
+**The recipe** is the settings that decide how a lineage's models are trained: every field of champion
+0's lineup spec apart from `NOT_RECIPE` (the gate, seed, budget, rooms per worker, intervals,
+evaluations, notes, lineups and starting model), so a field added to the spec is in it unless listed
+there. `recipe_version` numbers it. The **fingerprint** is the SHA-256 of the settings that differ
+from their default, as sorted JSON, so a setting added to the code later leaves it as it was, and a
+default changed in the code is not seen by it.
+Both go into each run's `spec.yaml`, and from there into its snapshots' and champion's
+[metadata](registry.md#model-registry-trainingregistry). `lineage.json` records them for each
+champion, with the settings. Every start compares the config with the newest recipe recorded, the
+current run's if `--resume` continues one, else the newest champion's, before anything is written
+(`_check_recipe`); a refusal is a `PipelineStateError`:
+
+| Found | Result |
+|---|---|
+| Same version, same fingerprint | Goes on |
+| Same version, another fingerprint | Refused, naming each changed setting with its old and new value |
+| Lower version | Refused |
+| Higher version, no unfinished run | Goes on; the next champion records the new recipe |
+| Higher version, a run unfinished | Refused, naming the run's directory: finish it on the old config, or delete it |
+| `network` differs from the newest champion's (or an unversioned champion 0 run's), at any version | Refused: it needs a new lineage |
+| No recipe recorded (an older lineage) | Goes on, and records the recipe of each run it starts; a run it resumes stays unversioned |
+
+An unfinished run is one with a checkpoint and no snapshot that passed: without a checkpoint it is
+started again, and one that passed is promoted under its own recipe. Its passing snapshot, and start
+models still to be copied, count as champions here. A champion's settings come from its run's
+`spec.yaml`; without it, the refusal says that they were not recorded.
+
 **The runs.** The pipeline runs challenger runs of its difficulty until its lineage ends.
 Run *k* of a difficulty, for its champion *k*, lives in `<out>/<difficulty>/challenger-<k>/`: its
 checkpoints, its gate reports in `gates/`, its spec in `spec.yaml` (named
 `<difficulty>-champion-<k>` in its snapshots' metadata), and its scratch registry in `registry/`,
 which starts as a copy of its lineage's champions (`copy_model`), so the lineage plays only its own
 champions and each run has a registry of its own, as "the pool is the registry" needs. Its spec is
-the template with the difficulty's `decision_steps`, the scenarios, its seed, its lineups, and a
+the template with the difficulty's `decision_steps`, the scenarios, its seed, its lineups, its recipe, and a
 `gate` of the difficulty's gate config and the lineage's newest three champions, newest first. Its
 stop step is `budget_decisions` past its starting model's steps, which is also its planned step,
 where its schedules end. Each lineup has one seat unless noted (`challenger_lineups`):
@@ -101,7 +130,7 @@ when it ended `failed`, 2 when the config, the arguments or the output directory
 
 **State.** Each difficulty keeps its state, lock and stop file in `<out>/<difficulty>/`, beside its
 challenger runs. `lineage.json`, replaced whole on each change, records the lineage's champions
-(their IDs in the champions registry), end and start models; while `end` is unset, the current run is challenger
+(their IDs in the champions registry), end, start models and recipes; while `end` is unset, the current run is challenger
 `len(champions)`. A pipeline holds `<out>/<difficulty>/pipeline.lock` (a `filelock` lock) while it
 runs, so a second pipeline of the same difficulty on the same `--out` is refused with
 `PipelineLockedError`, naming the difficulty; one of another difficulty starts. A difficulty whose
@@ -117,8 +146,9 @@ a `task compose DEPLOY_NAME=<difficulty>` deployment for its `--url`: a run on t
 uses 4 × 32 + 16 = 144 stepped rooms for champion 0 and 5 × 32 + 16 = 176 after, and one server
 holds at most 256 ([HTTP API](../backend/http-api.md)).
 
-> **Warning.** Upgrade every checkout that uses an `--out` before using it with this layout. An
-> older checkout's pipeline locks only `<out>/pipeline.lock` and finds no `pipeline.json`, so it
+> **Warning.** Upgrade every checkout that uses an `--out` before using it with this layout. A
+> checkout from before recipes refuses a `lineage.json` that has them, as an unknown key. A still
+> older checkout locks only `<out>/pipeline.lock` and finds no `pipeline.json`, so it
 > takes no per-difficulty lock, starts fresh, and deletes the challenger directories of runs that
 > are live (as [Model Registry](registry.md#model-registry-trainingregistry) warns for its index
 > change).
@@ -145,11 +175,6 @@ naming the file), a second promotion and a file that cannot be written exit 2, w
 |-----------|-------------|
 | [policy_rollout.py](../../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, decisive win rate, Wilson intervals, play counts, and each episode's scenario |
 | [champion_gate.py](../../../bot2/src/bot/training/champion_gate.py) | `GateConfig`, `load_gate_config()`, `ChampionGate`, `GateCell`, `CellResult`, `GateResult`, `EnvCellPlayer`, `load_gate_player()`, `server_layouts()` - The champion gate; `play_over_maps()` and `play_rooms()`, its dealing and rooms, which the [balance evaluation](balance.md) and the [hiding test](hiding-test.md) share |
-
-**No pretrained models.** `bot2/pretrained/`, the committed registry of five models trained outside
-the repository's registries, and the lineup specs and config that trained on from them, were removed
-when the observation changed (#422): each was built for the 282 values of the observation before it.
-Training starts from scratch.
 
 `bot model evaluate <id>` loads the SB3 model (a registry model ID, or the path of an SB3 checkpoint
 such as `checkpoint_2000000.zip`, so a model can be evaluated at a chosen step count) and plays it

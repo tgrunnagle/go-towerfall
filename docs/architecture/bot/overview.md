@@ -62,6 +62,7 @@ bot2/src/bot/
     ├── policy_rollout.py   # run_policy_episodes: evaluation episodes, win rates
     ├── champion_gate.py    # ChampionGate: the gate a champion must pass
     ├── champion_pipeline.py # ChampionPipeline: lineages of champions
+    ├── recipe.py           # The settings that train a lineage's models, and their fingerprint
     ├── hiding_test.py      # HidingTest: which inputs a model uses
     ├── balance.py          # BalanceEvaluation: the difficulties' champions against each other
     ├── lineups/            # The lineup trainer: lineup specs, worker processes, snapshots
@@ -173,9 +174,12 @@ train_pipeline.py pipeline.yaml --difficulty <d> --url <its own server> --out <d
 load_pipeline_config() → every difficulty's specs built and validated
 <d> not listed, <dir>/pipeline.json or <dir>/STOP there → exit 2
     ↓
-hold <dir>/<d>/pipeline.lock; until the lineage ends:
+hold <dir>/<d>/pipeline.lock
+the config's recipe or network does not fit the lineage's (see Champion Pipeline) → exit 2
+    ↓
+until the lineage ends:
     <dir>/<d>/challenger-<k>/: registry/ ← copy_model(the lineage's champions)
-                               spec.yaml ← the template, lineups, gate
+                               spec.yaml ← the template, lineups, gate, recipe
     LineupTrainer.run() (new network for k = 0, else from champion k-1)
         passed → register_copy() into <dir>/champions/ (shared, under its lock)
                  with difficulty and champion k

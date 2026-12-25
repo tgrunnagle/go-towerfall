@@ -23,6 +23,7 @@ from bot.training.registry import (
     ModelRegistry,
     OpponentEvaluation,
     PlayCounts,
+    RecipeVersion,
     StorageBackend,
     TrainingMetrics,
     model_registry,
@@ -35,6 +36,8 @@ from tests.unit.native_registry_entry import add_native_entry
 from tests.unit.registry_models import add_sb3_model
 
 runner = CliRunner()
+
+_SHIPPED_MODELS = Path(__file__).resolve().parents[3] / "models"
 
 
 @pytest.fixture
@@ -143,6 +146,52 @@ class TestModelCli:
         assert "Format: native" in result.stdout
         assert "Hidden Size: 16" in result.stdout
 
+    @pytest.mark.usefixtures("wide_console")
+    def test_shows_recipe_and_network(self, tmp_path: Path) -> None:
+        """AC1.3 of #504: the shipped models load and list as `unversioned`, and
+        `model show ppo_gen_002` prints 256 and 256 as its hidden sizes; a model with a
+        recipe lists its version, and shows its fingerprint too."""
+        shipped = ModelRegistry(_SHIPPED_MODELS)
+        model_ids = [m.model_id for m in shipped.list_models()]
+        assert "ppo_gen_002" in model_ids
+        for model_id in model_ids:
+            _, metadata = shipped.get_sb3_model(model_id, device="cpu")
+            assert metadata.recipe is None
+
+        def show(registry: Path, model_id: str) -> str:
+            result = runner.invoke(
+                app, ["model", "show", model_id, "--registry", str(registry)]
+            )
+            assert result.exit_code == 0, result.stdout
+            return result.stdout
+
+        def listed(registry: Path) -> dict[str, str]:
+            """Each model's Recipe cell of `model list`."""
+            result = runner.invoke(app, ["model", "list", "--registry", str(registry)])
+            assert result.exit_code == 0, result.stdout
+            header = next(x for x in result.stdout.splitlines() if "Model ID" in x)
+            column = _cells(header).index("Recipe")
+            return {
+                m.model_id: _cells(_row(result.stdout, m.model_id))[column]
+                for m in ModelRegistry(registry).list_models()
+            }
+
+        assert listed(_SHIPPED_MODELS) == dict.fromkeys(model_ids, "unversioned")
+        shown = show(_SHIPPED_MODELS, "ppo_gen_002")
+        assert "Recipe Version: unversioned" in shown
+        assert "Hidden Sizes: 256, 256" in shown
+        assert "Actor Hidden" not in shown
+
+        registry = ModelRegistry(tmp_path / "registry")
+        fingerprint = "0123456789abcdef" * 4
+        model_id = add_sb3_model(
+            registry, recipe=RecipeVersion(version=3, fingerprint=fingerprint)
+        )
+        assert listed(registry.registry_path) == {model_id: "3"}
+        shown = show(registry.registry_path, model_id)
+        assert f"Recipe Version: 3 (fingerprint {fingerprint})" in shown
+        assert "Hidden Sizes: unknown" in shown
+
 
 @pytest.mark.usefixtures("wide_console")
 class TestModelListCommand:
@@ -173,6 +222,29 @@ class TestModelListCommand:
         assert result.exit_code == 0, result.stdout
         assert "Champion" not in result.stdout
 
+    @pytest.mark.parametrize("tags", [{}, {"difficulty": "medium", "champion": 2}])
+    def test_list_fits_80_columns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: dict[str, Any]
+    ) -> None:
+        """In 80 columns the row still shows its generation, recipe, K/D ratio and
+        date in full, and something of every other cell, with the champion column or
+        without."""
+        monkeypatch.setattr(console, "_width", 80)
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, **tags)
+        path = str(registry.registry_path)
+        result = runner.invoke(app, ["model", "list", "--registry", path])
+        assert result.exit_code == 0, result.stdout
+        row = _row(result.stdout, model_id)
+        # The table's right border is there, so nothing was cut off.
+        assert len(row) <= 80 and row.rstrip()[-1] in "│┃", result.stdout
+        cells = _cells(row)[1:-1]
+        assert all(cells), result.stdout
+        champion = ["medium 2"] if tags else []
+        created = f"{registry.get_metadata(model_id).created_at:%Y-%m-%d}"
+        for cell in ("0", "sb3", "unversioned", "0.00", created, *champion):
+            assert cell in cells, result.stdout
+
     def test_show_names_a_champion_only(self, tmp_path: Path) -> None:
         registry = ModelRegistry(tmp_path / "registry")
         champion = add_sb3_model(registry, difficulty="hard", champion=0)
@@ -195,7 +267,7 @@ def _without_new_fields(entry: dict[str, Any]) -> dict[str, Any]:
     old = {
         name: value
         for name, value in entry.items()
-        if name not in ("git_commit", "decision_ticks")
+        if name not in ("git_commit", "decision_ticks", "recipe")
     }
     old["evaluations"] = [
         {name: value for name, value in evaluation.items() if name != "play"}

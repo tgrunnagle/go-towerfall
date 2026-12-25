@@ -471,18 +471,18 @@ uv run python scripts/train_pipeline.py config/pipeline.yaml --difficulty easy \
 ```
 
 The config's fields are documented in [config/pipeline.yaml](config/pipeline.yaml):
-the difficulties with their decision steps, optional gate overrides and start models, the
+the recipe version (see below), the difficulties with their decision steps, optional gate overrides and start models, the
 champions per lineage, the budget, the scenarios every run and gate draws, the gate's defaults,
 and `challenger`, the lineup spec every run starts from without the fields the pipeline
 sets (its starting model, lineups, seed, gate, decision steps, planned and stop steps,
-and scenarios). Unknown keys and invalid values are refused, naming the field, before
+scenarios and recipe). Unknown keys and invalid values are refused, naming the field, before
 any room is created. The output directory holds:
 
 - `champions/`: the champions registry, every difficulty's, and each champion's gate
   report as `<difficulty>-<k>.json`. List them with
   `uv run python -m bot.cli model list --registry <out>/champions`; the `Champion`
   column shows each one's difficulty and number.
-- `<difficulty>/lineage.json`: the lineage's champions, end and start models. Its current run is the
+- `<difficulty>/lineage.json`: the lineage's champions with their recipes, end and start models. Its current run is the
   challenger after its last champion.
 - `<difficulty>/pipeline.lock`: held while that difficulty's pipeline runs.
 - `<difficulty>/challenger-<k>/`: each run's checkpoints, `gates/` reports, `spec.yaml`
@@ -505,6 +505,31 @@ A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up 
 4,700 episodes (more with `combinations`) at each snapshot. For a quick look, lower
 `champions_per_lineage`, `budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
 thresholds in a copy of the config.
+
+#### The recipe version
+
+The config's **recipe** is the settings that decide how its models are trained: the network,
+PPO settings, schedules, rewards, opponent sampling, scenarios and their episodes, item and
+lava settings, decision steps and episode limit. `recipe_version` numbers it, and every
+model a pipeline trains records that number and a fingerprint of the settings, which
+`model show` prints:
+
+```yaml
+recipe_version: 1   # required, an integer from 1
+```
+
+Raise it by one when any of those settings changes. A lineage refuses to go on, with exit
+code 2 and before any run starts, when a setting changed and the version did not (the error
+names each one with its old and new value), when the version is lower than the lineage's
+newest, and when it is higher while a run is unfinished: finish that run on the old config,
+or delete its `challenger-<k>/` to train that champion again. The next champion then records
+the new recipe. The gate, seed, budget, rooms per worker, snapshot and checkpoint intervals,
+evaluation settings and notes are not part of the recipe, so they can change under the same
+version.
+
+A lineage keeps its network whatever the version, so train another one in a new `--out`. A
+lineage from before recipe versions goes on: its champions, and the one of the run it was
+training, stay `unversioned`, and later ones record the recipe.
 
 #### Continuing from shipped models
 
