@@ -9,7 +9,7 @@
 > [`bot2/src/bot/cli/commands/model.py`](../../../bot2/src/bot/cli/commands/model.py),
 > [`bot2/config/balance.yaml`](../../../bot2/config/balance.yaml)
 >
-> **Related**: [Evaluation, champion gate and champion
+> **Related**: [Champion gate](champion-gate.md), [Evaluation and champion
 > pipeline](evaluation-and-champions.md), [Model registry and metrics](registry.md)
 
 ## Balance Evaluation (`training/balance.py`)
@@ -23,7 +23,7 @@
 The champion gate judges each difficulty against its own lineage and the rule-based bot only, so
 nothing there measures whether medium beats easy, or by how much. The balance evaluation does. It
 starts no training, records nothing in the registry and replaces no champion: a person acts on its
-report. Difficulty, champion and lineage are as [Evaluation](evaluation-and-champions.md) defines
+report. Difficulty, champion and lineage are as [Champion gate](champion-gate.md) defines
 them. Its own terms:
 
 - **Pairing**: two difficulties, the **harder** and the **easier**, whose champions play each other
@@ -106,7 +106,7 @@ Pydantic with `extra="forbid"`, `load_balance_config`) holds `targets` (`medium_
 names, at least one, and without it all three play at their default targets), `tolerance` (default
 0.05), `episodes` per pairing (default 3,584, even, at least 2), and `scenarios`, `num_envs`,
 `max_episode_steps`, `ticks_per_step` and `seed` with the gate config's meanings and defaults (see
-[Evaluation](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)). An unknown key, an
+[Champion gate](champion-gate.md#champion-gate-trainingchampion_gatepy)). An unknown key, an
 odd `episodes`, a target of 0 or 1 (whose log-odds are infinite), a `targets` naming no pairing (empty or null), or a band that leaves [0, 1] is
 refused with `BalanceConfigError`, naming the file and the field. An empty file is the defaults.
 [bot2/config/balance.yaml](../../../bot2/config/balance.yaml) is the maintainer's config, at the

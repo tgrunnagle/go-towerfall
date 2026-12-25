@@ -63,12 +63,14 @@ rule-based bot, in live rooms.
   learner, data flow, key defaults, patterns, dependencies, extension points
 - [Actions, data models and observation](bot/actions-and-observation.md): controls, data models,
   the egocentric observation
-- [Gym environment, reward and termination](bot/gym.md): the stepped vector environment,
-  scenarios, reward, termination and outcomes
+- [Gym environment and reward](bot/gym.md): the stepped vector environment, scenarios, reward
+- [Termination, match formats and outcomes](bot/termination.md): when an episode ends and who won it:
+  one life, last one standing, kill target
 - [Training orchestration, self-play and opponents](bot/training.md): orchestrator and its config,
   self-play and the opponent pool, opponents and curricula
 - [Lineup trainer](bot/lineups.md): seats, lineups, specs, workers, snapshots, the gate
-- [Evaluation, champion gate and champion pipeline](bot/evaluation-and-champions.md)
+- [Evaluation and champion pipeline](bot/evaluation-and-champions.md)
+- [Champion gate](bot/champion-gate.md): the cells a model must pass to become a champion
 - [Hiding test](bot/hiding-test.md): which inputs a model uses, the input groups, how to read a
   result
 - [Balance evaluation](bot/balance.md): the champions of different difficulties playing each other,
@@ -116,10 +118,10 @@ module's `initGame()`.
 | Change the training step API or stepped rooms | [backend/training-step.md](backend/training-step.md), [bot/gym.md](bot/gym.md) | `backend/pkg/server/http_handlers.go`, `bot2/src/bot/gym/stepped_env.py` |
 | Add or change a SIEM event or a client limit | [backend/siem-and-limits.md](backend/siem-and-limits.md) | `backend/pkg/server/siem_events.go`, `client_limits.go` |
 | Change the observation or the controls | [bot/actions-and-observation.md](bot/actions-and-observation.md) | `bot2/src/bot/observation/egocentric.py`, `bot2/src/bot/controls.py` |
-| Change the reward or episode end | [bot/gym.md](bot/gym.md) | `bot2/src/bot/gym/reward.py`, `termination.py` |
+| Change the reward, episode end or match formats | [bot/gym.md](bot/gym.md), [bot/termination.md](bot/termination.md) | `bot2/src/bot/gym/reward.py`, `termination.py` |
 | Change training, self-play or opponents | [bot/training.md](bot/training.md) | `bot2/src/bot/training/orchestrator.py`, `self_play.py` |
 | Change the lineup trainer | [bot/lineups.md](bot/lineups.md) | `bot2/src/bot/training/lineups/` |
-| Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py`, `recipe.py` |
+| Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md), [bot/champion-gate.md](bot/champion-gate.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py`, `recipe.py` |
 | See or change which inputs a model uses (the hiding test) | [bot/hiding-test.md](bot/hiding-test.md) | `bot2/src/bot/training/hiding_test.py`, `bot2/src/bot/observation/input_groups.py` |
 | Change the balance evaluation | [bot/balance.md](bot/balance.md) | `bot2/src/bot/training/balance.py`, `bot2/config/balance.yaml` |
 | Change the model registry | [bot/registry.md](bot/registry.md) | `bot2/src/bot/training/registry/` |
@@ -184,7 +186,11 @@ Each term links to the section that defines it.
 - **Scenario** and **switch**: a map plus room settings that a training room draws, and one of its
   on/off settings ([stepped vector environment](bot/gym.md#stepped-vector-environment-gymstepped_envpy)).
 - **Outcome** and **win rate**: how an episode ended for the agent, and wins over completed
-  episodes ([termination](bot/gym.md#termination-gymterminationpy)).
+  episodes ([termination](bot/termination.md#termination-gymterminationpy)).
+- **Match format** and **kill-target match**: how a training room plays an episode (one life, last one
+  standing or kill target), and a match in which players respawn and the first player to a set number
+  of kills wins ([termination](bot/termination.md#termination-gymterminationpy)). Not a match's round
+  wins, "first to N" in the live game.
 - **Seat**, **lineup** and **lineup spec**: one opponent player in a room, the seats of one
   worker's rooms, and the YAML file a lineup trainer run reads
   ([lineup trainer](bot/lineups.md#lineup-trainer-traininglineups)).
@@ -198,9 +204,9 @@ Each term links to the section that defines it.
   ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
 - **Champion**, **champion gate** and **cell**: a model the champion pipeline promoted, the cells
   a model must all pass to become the next champion, and one measured rate in it
-  ([evaluation](bot/evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)).
+  ([champion gate](bot/champion-gate.md#champion-gate-trainingchampion_gatepy)).
 - **Difficulty**: `easy`, `medium` or `hard`. In the champion pipeline, the name of a decision
-  interval ([evaluation](bot/evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)); for
+  interval ([champion gate](bot/champion-gate.md#champion-gate-trainingchampion_gatepy)); for
   a live bot, the level a game master picks ([Bot Service](bot/bots-and-service.md#bot-service-service)).
 - **Difficulty map** and **difficulty mark**: which bot the Bot Service plays for each difficulty,
   and the end of such a bot's name, such as " (H)"

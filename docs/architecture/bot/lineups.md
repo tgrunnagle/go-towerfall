@@ -6,8 +6,8 @@
 > **Code**: [`bot2/src/bot/training/lineups/`](../../../bot2/src/bot/training/lineups/),
 > [`bot2/scripts/`](../../../bot2/scripts/)
 >
-> **Related**: [Training orchestration, self-play and opponents](training.md), [Evaluation, champion
-> gate and champion pipeline](evaluation-and-champions.md), [Model registry and
+> **Related**: [Training orchestration, self-play and opponents](training.md), [Champion
+> gate](champion-gate.md), [Evaluation and champion pipeline](evaluation-and-champions.md), [Model registry and
 > metrics](registry.md)
 
 ## Lineup Trainer (`training/lineups/`)
@@ -41,6 +41,17 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
 - **Lineup**: the seats of one worker's rooms. One seat is a 1v1 room, with one-life episodes; more
   than one is a free-for-all, which the last one standing wins
   (`TerminationConfig.last_one_standing`).
+- **Kill-target lineup** (`SeatLineup`): a lineup of seats written as a mapping, `{seats: [seat, ...],
+  kill_target: true}`, whose rooms play [kill-target
+  matches](termination.md#termination-gymterminationpy), 1v1 or free-for-all. Without `kill_target`
+  the mapping is the same as the list. The spec's `kill_target` block (`KillTargetSettings`) holds
+  `kills` (default 5), `max_episode_steps` (default 1,500 server steps) and `reward`, with the fields
+  of the other rewards and a `win_reward` of 1.0 unless the spec sets it, also when it sets other
+  fields. The rooms have no lava: they draw the spec's scenarios with `sudden_death` off and without
+  `lava_delay_sec` (`kill_target_scenario_settings`), and their episodes' infos show it off. Refused,
+  naming the field: a kill-target lineup without the block or in a spec with sudden death `on`, a team
+  lineup with `kill_target`, and `kills` below 1. Snapshot evaluations stay one life and last one
+  standing. Logs and `LineupRunResult.lineups` label such a lineup `first to 5: <seats>`.
 - **Teammate seat**: a seat whose player is on the learner's team. It takes every seat entry and
   draws as a seat does, with the seat index after the two opponent seats (2), so the three seats of a
   room draw independently.
@@ -118,7 +129,8 @@ are every worker's rooms in the order of the lineups. A worker's frozen policies
 traceback, and so does a worker that sends no reply to a step or reset within 600 seconds
 (`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50 rollouts the run logs
 its step rate and each lineup's win rate and episode length over its last 3,000 episodes (a team
-lineup labelled `2v2: <opponent seats> with <teammate seat>`), and with
+lineup labelled `2v2: <opponent seats> with <teammate seat>`, a kill-target one
+`first to <kills>: <seats>`), and with
 `scenarios`, how many scenarios its episodes have played, on how many maps, and its episodes by map
 (also when it stops). `LineupRunResult.scenarios` counts the training episodes of each scenario. An
 evaluation's rooms draw from a deck of their own, seeded with the evaluation seed, so every
@@ -155,7 +167,7 @@ from the `rule_based` evaluation. A new network's first snapshot has no model be
 evaluated against `rule_based` and the extra evaluations only, and its `opponent_model_id` is None.
 Every evaluation plays the learner at the spec's `decision_steps`, and the snapshot records
 `4 × decision_steps` as its `decision_ticks`. The metadata's `hyperparameters` hold the PPO
-settings, the schedules, the rewards (`team_reward` among them) and `lineup_spec` (the spec's name and SHA-256), `recipe` is the
+settings, the schedules, the rewards (`team_reward` among them, and the `kill_target` block if the spec has one) and `lineup_spec` (the spec's name and SHA-256), `recipe` is the
 spec's (a version and fingerprint, which the
 [champion pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) sets;
 a spec run by hand may leave it out), `notes` are the spec's notes, and `total_episodes` and `training_duration_seconds` count the training episodes
@@ -165,7 +177,7 @@ and wall-clock seconds of the process that took it. The snapshot joins the pool 
 **Gate.** A spec's `gate` (`LineupGate`) is a champion gate, not the curriculum gate of
 [Opponents](training.md#opponents). It holds a gate config (`config`, a `GateConfig`) and the
 previous champions' IDs (`previous`, newest first, at most 3; none for champion 0). With it, at each
-snapshot the [champion gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)
+snapshot the [champion gate](champion-gate.md#champion-gate-trainingchampion_gatepy)
 replaces the snapshot evaluations: the learner is gated as the registry's next generation (the
 number is chosen when the gate starts, so nothing else may register in the run's registry
 meanwhile), at the
@@ -173,7 +185,8 @@ spec's decision interval in rooms of the gate's `ticks_per_step`, each previous 
 the rooms reading the maps' layouts from the server once when the run starts (`server_layouts`). The
 snapshot is registered only once the gate has finished, whether it passed or failed. Its
 `evaluations` are the gate's opponent cells that ran, in order (one per cell, `num_opponents` its
-seats; a 2v2 cell's has `teammate` `itself` and counts the whole team's results), and its `TrainingMetrics` comes from the rule-based cell. The full report
+seats; a 2v2 cell's has `teammate` `itself` and counts the whole team's results, and a kill-target
+cell's has `kill_target`, its kills), and its `TrainingMetrics` comes from the rule-based cell. The full report
 (`GateResult.to_dict`, as `bot model gate --report` writes it) goes to
 `<out>/gates/<model_id>.json`. A snapshot that passes stops the run, which saves a checkpoint, and
 `LineupRunResult.passed` names it; one that fails joins the pool and becomes `latest` as any

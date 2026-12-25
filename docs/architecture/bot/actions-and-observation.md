@@ -8,7 +8,7 @@
 > [`bot2/src/bot/models/`](../../../bot2/src/bot/models/),
 > [`bot2/src/bot/observation/`](../../../bot2/src/bot/observation/)
 >
-> **Related**: [Gym environment, reward and termination](gym.md), [Game client, bots and Bot
+> **Related**: [Gym environment and reward](gym.md), [Termination](termination.md), [Game client, bots and Bot
 > Service](bots-and-service.md), [Game objects: the player](../backend/game-objects.md),
 > [Arrows](../backend/arrows.md),
 > [Maps](../backend/maps.md), [WebSocket protocol](../backend/websocket.md)
@@ -59,7 +59,9 @@ during a catch window or cooldown is dropped. So the mapping reconciles against 
   while the player is dead, so one of them held through death is pressed again on respawn, and a
   cancel is recorded as released, since nothing is held after it. A hold after a cancel presses
   again because the player is observed not shooting. The observation is built with `wanted` itself,
-  so the policy sees that it cancelled.
+  so the policy sees that it cancelled. The training environment also releases the three after a
+  death that no state shows (`controls_after_death`), as a player can die and respawn within one
+  server step: see [Termination](termination.md#termination-gymterminationpy).
 
 | Reference | Description |
 |-----------|-------------|

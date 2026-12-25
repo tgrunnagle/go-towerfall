@@ -6,8 +6,8 @@
 > **Code**: [`bot2/src/bot/training/`](../../../bot2/src/bot/training/),
 > [`bot2/src/bot/gym/`](../../../bot2/src/bot/gym/)
 >
-> **Related**: [Gym environment, reward and termination](gym.md), [Lineup trainer](lineups.md),
-> [Model registry and metrics](registry.md), [Evaluation, champion gate and champion
+> **Related**: [Gym environment and reward](gym.md), [Lineup trainer](lineups.md),
+> [Model registry and metrics](registry.md), [Evaluation and champion
 > pipeline](evaluation-and-champions.md), [CLI and configuration](cli-and-config.md)
 
 ## Training Orchestration (`training/`)
@@ -192,7 +192,7 @@ million steps at the default interval.
 
 | Reference | Description |
 |-----------|-------------|
-| [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol; `unknown_opponent_message()` |
+| [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol; `DeathListener` Protocol, an opponent told which of its players died in a step ([why](termination.md#termination-gymterminationpy)); `unknown_opponent_message()` |
 | [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `StationaryOpponent`, `stationary_opponent` |
 | [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
 | [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `VariedRuleBasedOpponent` - The same, with settings drawn per episode |
