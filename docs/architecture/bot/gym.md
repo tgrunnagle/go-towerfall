@@ -251,5 +251,6 @@ lineup spec, sets them.
 
 `SelfLandingTracker` finds the landings in the step results: an arrow of the agent seen in flight
 that now lies, one shot and landed within the step, and one that was also picked up within it, which
-no result shows and the agent's `arrowsShot` and `arrowPickups` counts give away. In a step in which
+no result shows and the agent's `arrowsShot` and `arrowPickups` counts give away. A hit leaves the same trace when the agent picks up the arrow its victim dropped, so
+no such landing is counted in a step in which another player died or a shield popped. In a step in which
 the agent dies, arrows first seen lying are taken for dropped ones.

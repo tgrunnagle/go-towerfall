@@ -199,7 +199,7 @@ class CurriculumSession:
         Raises:
             CurriculumError: If a run fails or a gate is not passed
         """
-        base = OrchestratorConfig.from_dict(self._curriculum.config)
+        base = OrchestratorConfig.from_record(self._curriculum.config)
         init_model_id = base.init_model_id
         for index, record in enumerate(self._curriculum.steps):
             if not record.passed:

@@ -17,7 +17,10 @@ arrows with the last step's:
 - An arrow can land and be picked up within one step, as one shot at the agent's own
   feet is, and is then in no result. It shows as an arrow pickup of the agent that no
   arrow seen lying explains, in a step in which one of its flying arrows is gone. Whoever
-  picks an arrow up touches it, so such an arrow landed at the agent.
+  picks an arrow up touches it, so such an arrow landed at the agent. A hit leaves such
+  a trace too: the arrow that hit is gone, and the agent may pick up the one its victim
+  dropped. So no landing is read into a step in which another player died or anybody's
+  shield popped.
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ from typing import Any
 
 from bot.geometry import wrapped_displacement
 from bot.models import ArrowState, GameState, PlayerState
+
+SHIELD = "shield"
+"""The player item that saves its holder from one death."""
 
 
 class SelfLandingTracker:
@@ -90,7 +96,7 @@ class SelfLandingTracker:
             shot_seen = bool(new)
 
         landed_unseen = 0
-        if not died:
+        if not died and not self._others_dropped(before, state, stats, agent_id):
             taken_lying = sum(a.grounded and i not in now for i, a in old.items())
             pickups = sum(self._new(stats, p, "arrowPickups") for p in stats)
             landed_unseen = max(
@@ -112,6 +118,23 @@ class SelfLandingTracker:
             return 0
         return landed_unseen + sum(
             self._is_near(arrow, agent, opponents, state) for arrow in landed
+        )
+
+    def _others_dropped(
+        self,
+        before: GameState,
+        state: GameState,
+        stats: Mapping[str, Mapping[str, Any]],
+        agent_id: str,
+    ) -> bool:
+        """Whether a death of another player or a popped shield may have left an arrow
+        in the step."""
+        return any(
+            p != agent_id and self._new(stats, p, "deaths") > 0 for p in stats
+        ) or any(
+            SHIELD in player.effects
+            and (i not in state.players or SHIELD not in state.players[i].effects)
+            for i, player in before.players.items()
         )
 
     def _new(

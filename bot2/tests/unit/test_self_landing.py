@@ -211,6 +211,27 @@ class TestSelfLanding:
             pytest.param(
                 [
                     (room({"a": flying(230)}), SHOT),
+                    (room(), {**PICKED_UP, FOE: {"deaths": 1}}),
+                ],
+                None,
+                id="the arrow of a player it killed, who respawned",
+            ),
+            pytest.param(
+                [(room(), {**PICKED_UP, FOE: {"deaths": 1}})],
+                None,
+                id="the arrow of a player it killed at point-blank range",
+            ),
+            pytest.param(
+                [
+                    (room({"a": flying(230)}, foe={"fx": {"shield": 0}}), SHOT),
+                    (room(), PICKED_UP),
+                ],
+                None,
+                id="the arrow of a player whose shield it popped",
+            ),
+            pytest.param(
+                [
+                    (room({"a": flying(230)}), SHOT),
                     (room({"a": arrow(230)}, foe={"dead": True}), SHOT),
                 ],
                 None,

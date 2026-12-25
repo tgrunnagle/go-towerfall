@@ -35,6 +35,13 @@ from bot.models import (
 )
 from bot.models.room_settings import ROOM_SETTING_FIELDS
 
+REMOVED_REWARD_KEYS = (
+    "arrow_pickup_reward",
+    "arrow_pickup_reward_limit",
+    "arrow_pickup_reward_window_sec",
+)
+"""The settings of the removed arrow pickup reward, which older records hold."""
+
 UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
 """game_config keys that stepped training does not use.
 
@@ -461,6 +468,21 @@ class OrchestratorConfig:
             del data["checkpoint_dir"]
         with open(path, "w") as f:
             yaml.dump(data, f, default_flow_style=False, sort_keys=False)
+
+    @classmethod
+    def from_record(cls, data: dict[str, Any]) -> "OrchestratorConfig":
+        """The configuration a run or curriculum recorded, for resuming it.
+
+        Records from before the arrow pickup reward was removed hold its settings. They
+        are dropped if the reward was off, which trains the same; `from_dict` refuses
+        them otherwise.
+
+        Args:
+            data: What `to_dict` returned when the run was recorded
+        """
+        if not data.get("arrow_pickup_reward"):
+            data = {k: v for k, v in data.items() if k not in REMOVED_REWARD_KEYS}
+        return cls.from_dict(data)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "OrchestratorConfig":

@@ -501,7 +501,7 @@ def resume(
             print_error(_predates_sb3(f"Run '{run_id}' (checkpoint {checkpoint_path})"))
             raise typer.Exit(1)
         try:
-            config = OrchestratorConfig.from_dict(run.config_snapshot)
+            config = OrchestratorConfig.from_record(run.config_snapshot)
         except (TypeError, ValueError) as e:
             print_error(
                 f"Run '{run_id}' cannot be resumed: its recorded configuration is "
