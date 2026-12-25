@@ -1,0 +1,101 @@
+# The champion pipeline config that trains bots to use the game's mechanics.
+#
+# One lineage of the hard difficulty, deciding every 240 ms, that starts from the three
+# shipped models: its first run trains champion 3. Most of its matches are first to 5 kills
+# with respawns, an item drops every 3 seconds, and the rewards make items and arrows matter
+# without letting a bot stall or farm them. A champion must beat every combination of the
+# last two generations. config/pipeline.yaml documents every field.
+#
+#   uv run python scripts/train_pipeline.py config/mechanics.yaml --difficulty hard \
+#       --url http://localhost:<backend port> --out checkpoints/mechanics
+
+# Version 1 was the mix before kill-target matches: one life, the server's 10 s between
+# items, and no reward for items or arrows.
+recipe_version: 2
+
+difficulties:
+  - name: hard
+    decision_steps: 3            # 12 ticks, 240 ms, the shipped models' interval
+    start_models: [ppo_gen_000, ppo_gen_001, ppo_gen_002]
+
+champions_per_lineage: 5         # the three start models count
+budget_decisions: 20000000
+seed: 0
+
+scenarios:
+  item_drops: either
+  sudden_death: either           # off in the kill-target rooms
+  jump_pads: either
+  spikes: either
+  crumbling_platforms: either
+
+# The gate judges on live matches: its rooms drop items at the server's own 10 s, not at the
+# challenger's item_drop_interval_sec.
+gate:
+  thresholds:
+    rule_based: 0.80
+  episodes:
+    rule_based: 224
+  combinations:
+    generations: 2
+    targets:                     # a row per number of opponents, a column per generation back
+      - [0.55, 0.56]
+      - [0.38, 0.39]
+      - [0.28, 0.29]
+    team_targets: [0.55, 0.56]
+    episodes: 448
+  kill_target:
+    kills: 5
+    threshold: 0.55
+    episodes: 448
+    max_episode_steps: 1500
+  num_envs: 16
+  max_episode_steps: 750
+  ticks_per_step: 4
+  seed: 0
+
+challenger:
+  # Only read for a champion 0: this lineage keeps the shipped models' network, which this
+  # must match.
+  network:
+    hidden_sizes: [256, 256]
+    activation: tanh
+  rooms_per_worker: 30           # 8 lineups x 30 rooms, plus the gate's 16: the server's 256
+  learning_rate:
+    start: 3.0e-4
+    floor: 0.1
+  entropy:
+    start: 0.01
+    end: 0.003
+  ppo:
+    n_steps: 256
+    batch_size: 4096
+    n_epochs: 4
+    gamma: 0.995                 # the shipped models' values, stated because a new network
+    gae_lambda: 0.975            # would otherwise train at PPOConfig's 0.99 and 0.95
+  free_for_all_reward:
+    kill_reward: 0.3
+    win_reward: 1.0
+  # The lineups that play first to `kills` with respawns: all but the previous champions'
+  # seat, the free-for-all with the most opponents and 2v2. A match pays a little for items
+  # and for the first arrows held, and costs a little for time and for arrows that land at
+  # the bot's own feet, so that neither stalling nor farming pays. The 120 s limit alone
+  # costs 3.0, and 40 items taken in it pay 0.8.
+  kill_target:
+    kills: 5
+    max_episode_steps: 1500      # 120 s
+    reward:
+      kill_reward: 1.0
+      death_penalty: -1.0
+      win_reward: 1.0
+      timestep_penalty: -0.002   # per 80 ms server step
+      item_pickup_reward: 0.02
+      arrows_held_reward: 0.05   # for each of the first arrows_held_cap arrows held
+      arrows_held_cap: 2
+      self_landing_penalty: -0.02
+      self_landing_radius_px: 60
+  item_drop_interval_sec: 3      # in every lineup's rooms with items; not in the gate's
+  max_episode_steps: 750         # of the other lineups
+  snapshot_interval: 1000000
+  checkpoint_interval: 2000000
+  scenario_episodes: 20

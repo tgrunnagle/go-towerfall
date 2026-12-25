@@ -22,7 +22,7 @@
 # gate, seed, budget, rooms per worker, snapshot and checkpoint intervals, evaluation
 # settings and notes are not part of the recipe. A changed network needs a new lineage
 # too (another --out).
-recipe_version: 1
+recipe_version: 2
 
 # The difficulties a run may train (--difficulty names one). decision_steps counts
 # the rooms' 4-tick steps per decision: 4 x decision_steps ticks, at most 50 (1 s).
@@ -57,7 +57,10 @@ scenarios:
   crumbling_platforms: either
 
 # The champion gate's config without its scenarios (see bot2/README.md, The champion
-# gate); every field optional, these are the defaults. combinations is off by default.
+# gate); every field optional. These are the defaults, but for kill_target, whose cell a
+# gate plays only if the block is there; combinations is off by default. The gate's rooms
+# drop items at the server's own 10 s, as live matches do, whatever the challenger's
+# item_drop_interval_sec.
 gate:
   thresholds:
     rule_based: 0.80
@@ -84,6 +87,12 @@ gate:
   #     - [0.28, 0.29]
   #   team_targets: [0.55, 0.56]     # optional: 2v2 with a copy of itself
   #   episodes: 448                  # per combination
+  # From champion 1 on, one more cell, last: first to `kills` against the newest champion.
+  kill_target:
+    kills: 5
+    threshold: 0.55              # decisive win rate, 0.50 is even
+    episodes: 448
+    max_episode_steps: 1500      # 120 s
   num_envs: 16
   max_episode_steps: 750
   ticks_per_step: 4
@@ -111,7 +120,26 @@ challenger:
   free_for_all_reward:
     kill_reward: 0.3
     win_reward: 1.0
-  max_episode_steps: 750
+  # The lineups that play first to `kills` with respawns: all but the previous champions'
+  # seat, the free-for-all with the most opponents and 2v2. A match pays a little for items
+  # and for the first arrows held, and costs a little for time and for arrows that land at
+  # the bot's own feet, so that neither stalling nor farming pays. The 120 s limit alone
+  # costs 3.0, and 40 items taken in it pay 0.8.
+  kill_target:
+    kills: 5
+    max_episode_steps: 1500      # 120 s
+    reward:
+      kill_reward: 1.0
+      death_penalty: -1.0
+      win_reward: 1.0
+      timestep_penalty: -0.002   # per 80 ms server step
+      item_pickup_reward: 0.02
+      arrows_held_reward: 0.05   # for each of the first arrows_held_cap arrows held
+      arrows_held_cap: 2
+      self_landing_penalty: -0.02
+      self_landing_radius_px: 60
+  item_drop_interval_sec: 3      # in every lineup's rooms with items; not in the gate's
+  max_episode_steps: 750         # of the other lineups
   snapshot_interval: 1000000   # each snapshot is gated
   checkpoint_interval: 2000000
   scenario_episodes: 20

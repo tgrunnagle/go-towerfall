@@ -22,6 +22,7 @@ import functools
 import importlib.util
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -30,15 +31,27 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import filelock
 import pytest
 import yaml
 from pydantic import ValidationError
+from stable_baselines3.common.vec_env import VecEnv
 from typer.testing import CliRunner
 
 from bot.cli.main import app
 from bot.cli.utils.output import console
+from bot.gym.opponents import StationaryOpponent
+from bot.gym.reward import RewardConfig, StandardRewardFunction
+from bot.models import PlayerStatsDTO
+from bot.models.scenarios import Scenario
+from bot.training.champion_gate import (
+    ChampionGate,
+    EnvCellPlayer,
+    GateConfig,
+    GateKillTarget,
+)
 from bot.training.champion_pipeline import (
     CHAMPIONS_DIR,
     LINEAGE_FILE,
@@ -57,8 +70,19 @@ from bot.training.champion_pipeline import (
     lineup_trainer_factory,
     load_pipeline_config,
 )
-from bot.training.lineups.spec import LineupSpec
-from bot.training.lineups.trainer import GATES_DIR, STOP_FILE, LineupTrainer
+from bot.training.lineups.spec import (
+    LineupSpec,
+    Rewards,
+    TeamRewards,
+    plays_kill_target,
+)
+from bot.training.lineups.trainer import (
+    COMMITTED_REGISTRY_DIR,
+    GATES_DIR,
+    STOP_FILE,
+    LineupTrainer,
+)
+from bot.training.policy_rollout import Policy
 from bot.training.recipe import recipe_settings
 from bot.training.registry import (
     Difficulty,
@@ -385,11 +409,111 @@ class TestPipelineConfig:
             ("hard", 1),
         ]
         assert [d.decision_ticks for d in config.difficulties] == [24, 12, 4]
-        assert config.recipe_version == 1
         assert config.champions_per_lineage == 5
         assert config.budget_decisions == 30_000_000
         spec = config.challenger_spec("easy", 0, [], 0)
         assert spec.stop_step == spec.planned_steps == 30_000_000
+
+    @pytest.mark.parametrize("name", ["pipeline", "mechanics"])
+    def test_committed_configs(self, name: str) -> None:
+        """AC2.1 of #506: the runs of champion 0 and of a later one play the new
+        mix, with its rewards, and the later one's gate has the kill-target cell."""
+        config = load_pipeline_config(_BOT2 / "config" / f"{name}.yaml")
+        assert config.recipe_version == 2
+        kill_target = GateKillTarget(
+            kills=5, threshold=0.55, episodes=448, max_episode_steps=1_500
+        )
+        for difficulty in config.difficulties:
+            for champion in (0, 3):
+                previous = [f"ppo_gen_{i:03d}" for i in range(champion)]
+                spec = config.challenger_spec(difficulty.name, champion, previous, 0)
+                assert spec.kill_target is not None
+                assert spec.kill_target.model_dump() == {
+                    "kills": 5,
+                    "max_episode_steps": 1_500,
+                    "reward": {
+                        "kill_reward": 1.0,
+                        "death_penalty": -1.0,
+                        "win_reward": 1.0,
+                        "timestep_penalty": -0.002,
+                        "stomp_kill_reward": None,
+                        "teammate_kill_reward": 0.0,
+                        "item_pickup_reward": 0.02,
+                        "arrows_held_reward": 0.05,
+                        "arrows_held_cap": 2,
+                        "self_landing_penalty": -0.02,
+                        "self_landing_radius_px": 60.0,
+                    },
+                }
+                assert spec.item_drop_interval_sec == 3
+                # The other formats keep their rewards
+                assert spec.one_v_one_reward == Rewards()
+                assert spec.free_for_all_reward == Rewards(
+                    kill_reward=0.3, win_reward=1.0
+                )
+                assert spec.team_reward == TeamRewards()
+                assert spec.gate is not None
+                assert spec.gate.config.kill_target == kill_target
+                rooms = len(spec.lineups) * spec.rooms_per_worker
+                assert rooms + spec.gate.config.num_envs <= 256, "one server's rooms"
+
+    def test_mechanics_config(self) -> None:
+        """AC2.1 of #506: config/mechanics.yaml trains champion 3 of hard at the
+        shipped models' interval, network and discount, against a gate of
+        combinations."""
+        config = load_pipeline_config(_BOT2 / "config" / "mechanics.yaml")
+        [hard] = config.difficulties
+        shipped = ModelRegistry(COMMITTED_REGISTRY_DIR)
+        models = [shipped.get_metadata(model_id) for model_id in hard.start_models]
+        assert hard.start_models == ["ppo_gen_000", "ppo_gen_001", "ppo_gen_002"]
+        assert (hard.name, hard.decision_ticks) == ("hard", 12)
+        assert {m.decision_ticks for m in models} == {12}
+
+        network = config.recipe_spec("hard").network
+        spec = config.challenger_spec("hard", 3, hard.start_models, 1000)
+        assert spec.init_model_id == "ppo_gen_002"
+        assert (spec.ppo.gamma, spec.ppo.gae_lambda) == (0.995, 0.975)
+        for model in models:
+            core = model.hyperparameters["core"]
+            assert (core["gamma"], core["gae_lambda"]) == (0.995, 0.975)
+            assert network is not None
+            assert network.model_dump(mode="json") == model.hyperparameters["network"]
+        assert spec.gate is not None
+        assert spec.gate.config.combinations is not None
+        # Five of the eight kinds of match play to the kill target
+        assert [plays_kill_target(lineup) for lineup in spec.lineups].count(True) == 5
+        assert len(spec.lineups) == 8
+
+    @pytest.mark.parametrize(
+        ("difficulty", "fingerprint"),
+        [
+            (
+                "easy",
+                "9a6c7317f4622b3eac9c27f4f2bc7723e59112fccb9e24126eb2e0b7dd723cc8",
+            ),
+            (
+                "medium",
+                "e62ec2d4629df7fa3e102e62b529296c70e534a6bfe59381ceff2c62c6f394e1",
+            ),
+            (
+                "hard",
+                "6724710a8d6953bc1663d5d3cc08bacacd18c555187db0f8932cf547041ac219",
+            ),
+        ],
+    )
+    def test_version_1_keeps_its_fingerprint(
+        self, difficulty: Difficulty, fingerprint: str
+    ) -> None:
+        """AC2.1 of #506: a config that keeps the version 1 mix has the fingerprint it
+        had before the reward settings changed, so its lineage can go on. The values
+        are those config/pipeline.yaml had then."""
+        path = _BOT2 / "config" / "pipeline.yaml"
+        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+        values["recipe_version"] = 1
+        del values["challenger"]["kill_target"]
+        del values["challenger"]["item_drop_interval_sec"]
+        config = PipelineConfig.model_validate(values)
+        assert config.recipe(difficulty).fingerprint == fingerprint
 
     @pytest.mark.parametrize(
         "listed",
@@ -427,6 +551,45 @@ class TestPipelineConfig:
         assert easy.scenarios.spikes == hard.scenarios.spikes == "off"
         spec = config.challenger_spec("easy", 0, [], 0)
         assert spec.scenarios is not None and spec.scenarios.spikes == "off"
+
+
+class TestKillTargetReward:
+    """What a match of the committed configs returns."""
+
+    @pytest.mark.parametrize("name", ["pipeline", "mechanics"])
+    def test_stalling_loses(self, name: str) -> None:
+        """AC2.2 of #506: a match stalled to the 120 s limit with every item taken
+        returns less than one lost 4 to 5 in 60 s with the same rate of items, and
+        less than one level at 4 to 4 after 60 s."""
+        config = load_pipeline_config(_BOT2 / "config" / f"{name}.yaml")
+        kill_target = config.recipe_spec("hard").kill_target
+        assert kill_target is not None
+        reward = RewardConfig(**kill_target.reward.model_dump())
+        step_sec = 0.08
+
+        def match_return(seconds: int, kills: int, deaths: int) -> float:
+            """The return of a match with an item every 3 s, its kills and deaths in
+            its last steps, and never fewer than two arrows held."""
+            reward_fn = StandardRewardFunction(reward)
+            counts = {"playerId": "p", "playerName": "", "kills": 0, "deaths": 0}
+            reward_fn.reset(PlayerStatsDTO.model_validate(counts), 4)
+            steps = round(seconds / step_sec)
+            total = 0.0
+            for step in range(1, steps + 1):
+                left = steps - step
+                counts["kills"] = max(0, kills - left)
+                counts["deaths"] = max(0, deaths - left)
+                counts["itemPickups"] = math.floor(step * step_sec / 3 + 1e-9)
+                stats = PlayerStatsDTO.model_validate(counts)
+                total += reward_fn.calculate(stats, 4)
+            return total
+
+        limit = kill_target.max_episode_steps * step_sec
+        stalled = match_return(round(limit), 0, 0)
+        lost = match_return(60, 4, 5)
+        level = match_return(60, 4, 4)
+        assert [stalled, lost, level] == pytest.approx([-2.2, -2.1, -1.1])
+        assert stalled < lost < level
 
 
 class TestChampionPipeline:
@@ -537,6 +700,47 @@ class TestChampionPipeline:
                 *([seat] for seat in plain),
                 [["gen_2"], ["pool"]],
             ]
+
+    @pytest.mark.parametrize("name", ["pipeline", "mechanics"])
+    def test_gate_keeps_live_item_timing(self, name: str) -> None:
+        """AC2.3 of #506: the challenger's rooms drop an item every 3 s, and no cell of
+        its gate asks for an interval, so its rooms keep the server's 10 s."""
+        config = load_pipeline_config(_BOT2 / "config" / f"{name}.yaml")
+        previous = ["ppo_gen_002", "ppo_gen_001", "ppo_gen_000"]
+        spec = config.challenger_spec("hard", 3, previous[::-1], 0)
+        assert spec.scenario_settings is not None
+        assert spec.scenario_settings.item_drop_interval_sec == 3
+        assert spec.kill_target_scenario_settings is not None
+        assert spec.kill_target_scenario_settings.item_drop_interval_sec == 3
+
+        class RoomsAskedFor(Exception):
+            """Ends a cell once its rooms' settings are known."""
+
+        def env_factory(**settings: Any) -> VecEnv:
+            raise RoomsAskedFor(settings)
+
+        assert spec.gate is not None
+        gate = spec.gate.config
+        assert "item_drop_interval_sec" not in GateConfig.model_fields
+        player = EnvCellPlayer(
+            policy=Mock(spec=Policy),
+            decision_steps=3,
+            opponent=lambda _name, _seed: StationaryOpponent(),
+            config=gate,
+            server_url="http://test",
+            env_factory=env_factory,
+        )
+        scenario = Scenario("default", True, False, True, True, True)
+        plan = ChampionGate(gate, gate_layouts(), player).plan(previous)
+        played = [cell for cell in plan if cell.episodes is not None]
+        assert any(cell.kill_target for cell in played)
+        for cell in played:
+            with pytest.raises(RoomsAskedFor) as asked:
+                player(cell.opponents, [[scenario]], 0, cell.team, cell.kill_target)
+            [settings] = asked.value.args
+            assert settings["room_scenarios"] == [[scenario]]
+            # These alone could carry an item interval into the rooms
+            assert not {"scenarios", "room_settings"} & settings.keys()
 
     def test_kill_target_block_refuses_sudden_death(self) -> None:
         """A pipeline whose scenarios all have sudden death cannot have the block."""
