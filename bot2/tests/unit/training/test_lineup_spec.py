@@ -847,6 +847,11 @@ class TestLineupSpec:
                 id="team",
             ),
             pytest.param(
+                {"lineups": [{"seat": [["latest"]], "kill_target": True}]},
+                "seats: missing; a kill-target lineup is {seats: [seat, ...]",
+                id="misspelt-seats",
+            ),
+            pytest.param(
                 {"kill_target": None},
                 "lineups[1].kill_target: needs the spec's kill_target block",
                 id="no-block",

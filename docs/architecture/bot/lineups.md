@@ -64,7 +64,8 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   seat's `latest` or `pool` sends those weights to its worker. Its rooms reward with `team_reward`.
 - **Lineup spec**: a YAML file naming a run's starting model (`init_model_id`, a registry ID in the
   run's registry) or a new network (`network`, the hidden sizes and activation as
-  `PPOConfig.network` takes them), lineups (lists of seats or team lineups), rooms per worker
+  `PPOConfig.network` takes them), lineups (lists of seats, kill-target lineups or team lineups), the
+  `kill_target` block of its kill-target lineups, if any, rooms per worker
   (default 16), room settings (the fields of [Room
   settings](gym.md#stepped-vector-environment-gymstepped_envpy), flat, which every worker's rooms
   and every evaluation are created with) or `scenarios` (a
@@ -76,7 +77,7 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `scenarios` is refused), decision steps (default 1; the learner decides every `decision_steps`
   server steps of the rooms' 4 ticks, at most 12, and every step count of the spec but
   `max_episode_steps` counts decisions), planned steps, stop step, seed, `max_episode_steps` (default 750, the server steps before a draw,
-  in workers and evaluations), learning-rate and entropy schedules, PPO settings, 1v1,
+  in workers and evaluations; kill-target lineups use `kill_target.max_episode_steps` instead), learning-rate and entropy schedules, PPO settings, 1v1,
   free-for-all and team rewards (`team_reward`, whose `teammate_kill_reward` is 0.25 unless the spec
   sets it, also when it sets other fields, and the rest as the others'), snapshot interval (default
   1,000,000), checkpoint interval (default 2,000,000), `opponent_sampling` (the latest, earlier and

@@ -243,6 +243,27 @@ class TestKillTarget:
         env.step(JUMP_DIVE_DASH)
         assert keys_sent(server, agent) == []
 
+    def test_first_death_of_the_next_episode_counts(self) -> None:
+        """Deaths are counted anew in each episode: a death on the first step of a
+        second match lets go of the keys, though the first match had more deaths."""
+        server = FakeTrainingServer()
+        env = make_env(server)
+        env.reset()
+        for _ in range(3):
+            server.kill_agent(0)
+            _, _, dones, infos = env.step(JUMP)
+        assert dones[0]
+        assert infos[0]["episode"]["deaths"] == 3
+
+        agent = env.agent_id(0)
+        server.kill_agent(0)
+        env.step(JUMP)
+        assert keys_sent(server, agent) == [("W", True)]
+        env.step(JUMP)
+        assert keys_sent(server, agent) == [("W", True)]
+        env.step(JUMP)
+        assert keys_sent(server, agent) == []
+
     def test_model_opponent_remembers_a_death_until_it_decides(self) -> None:
         """A model that decides every 3 server steps dies on the second one: it
         presses its held jump again at its next decision, and not before. The other

@@ -69,8 +69,10 @@ number of kills wins: `TerminationConfig.kill_target(kills, max_timesteps)`, by 
 passes each opponent's kills (`update_opponent_kills`). It is a win if the agent got there and no
 opponent did, and a loss if an opponent did, also in the same server step, as a one-life trade is a
 loss. At the step limit the match is truncated: a win if the agent has more kills than every
-opponent, a loss if it has fewer than the best one, else a draw. A win at the limit earns
-`win_reward` too. A death nobody is credited with costs the agent the death penalty and gives no
+opponent, a loss if it has fewer than the best one, else a draw. A win at the limit is a win, so it
+earns `win_reward`, and the match is still truncated, so the learner also adds its value estimate of
+the last observation, as for any episode the limit cuts off. Both are intended, though the value
+target of that last step then leans high; it touches only the matches the limit cuts off. A death nobody is credited with costs the agent the death penalty and gives no
 opponent a kill. `SteppedVecEnv` creates the rooms, 1v1 and free-for-all, without `disableRespawn`,
 and refuses a teammate. Its callers give them no sudden death: in a stepped room the lava rises to
 the top and stays until the reset, so a respawning player would die on every tick. A match lost to an

@@ -20,6 +20,7 @@ from bot.models import DEFAULT_TICKS_PER_STEP, PlayerState
 from tests.conftest import requires_server
 from tests.integration.test_stepped_env import _stomping_controls
 
+IDLE = np.array([Controls().to_action()], dtype=np.int64)
 HOLD_JUMP = np.array([Controls(jump=True).to_action()], dtype=np.int64)
 
 DECISION_STEPS = 3
@@ -105,6 +106,42 @@ class TestKillTargetRooms:
         assert loser < 2
         assert info["termination_reason"] == (
             "target_kills" if episode["outcome"] == "win" else "opponent_target_kills"
+        )
+
+    @requires_server
+    def test_match_ends_at_the_opponents_second_kill(self, server_url: str) -> None:
+        """AC1.1: the other way round. The rule-based bot kills an idle agent, which
+        is alive again after the first death, and wins at its second kill."""
+        env = SteppedVecEnv(
+            1,
+            server_url,
+            seed=0,
+            opponent=make_opponent("rule_based"),
+            termination_config=TerminationConfig.kill_target(2),
+        )
+        played_on = False
+        try:
+            env.reset()
+            for _ in range(1_500):
+                _, _, dones, infos = env.step(IDLE)
+                if dones[0]:
+                    break
+                if env.episode_stats(0)["episode_deaths"] == 1:
+                    played_on = True
+                    assert not _agent(env).dead
+                    assert not _opponent(env).dead
+        finally:
+            env.close()
+
+        assert played_on, "the match did not go on after the first death"
+        assert dones[0], "the match never ended"
+        assert infos[0]["TimeLimit.truncated"] is False
+        assert infos[0]["termination_reason"] == "opponent_target_kills"
+        episode = infos[0]["episode"]
+        assert (episode["outcome"], episode["kills"], episode["deaths"]) == (
+            "loss",
+            0,
+            2,
         )
 
     @requires_server

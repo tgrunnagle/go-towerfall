@@ -23,8 +23,9 @@
 The champion gate judges each difficulty against its own lineage and the rule-based bot only, so
 nothing there measures whether medium beats easy, or by how much. The balance evaluation does. It
 starts no training, records nothing in the registry and replaces no champion: a person acts on its
-report. Difficulty, champion and lineage are as [Champion gate](champion-gate.md) defines
-them. Its own terms:
+report. Difficulty and champion are as [Champion gate](champion-gate.md) defines them, and lineage
+as [Champion pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)
+does. Its own terms:
 
 - **Pairing**: two difficulties, the **harder** and the **easier**, whose champions play each other
   1v1.

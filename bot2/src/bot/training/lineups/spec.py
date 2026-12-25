@@ -3,13 +3,13 @@
 A spec names the run's starting model (a registry ID in the run's registry), or
 the network of a new one, its lineups (one worker process each, a list of seats,
 or a team lineup of one teammate seat and two opponent seats; see `seats`), which of
-them play to a kill target and that target, the rooms per worker, the room settings (maps, items, hazards and lava; see
-`RoomSettings`) or the scenarios its rooms draw (see `bot.models.scenarios`), the
-learner's decision steps, the planned and stop steps, the seed, the learning-rate
-and entropy schedules, PPO settings, the 1v1, free-for-all and team rewards, the
-snapshot and checkpoint intervals, the evaluation episodes, extra evaluations
-(with a teammate, in 2v2 rooms), the champion gate its snapshots must pass, the
-recipe its snapshots record, and notes.
+them play to a kill target and that target, the rooms per worker, the room settings
+(maps, items, hazards and lava; see `RoomSettings`) or the scenarios its rooms draw
+(see `bot.models.scenarios`), the learner's decision steps, the planned and stop
+steps, the seed, the learning-rate and entropy schedules, PPO settings, the 1v1,
+free-for-all and team rewards, the snapshot and checkpoint intervals, the evaluation
+episodes, extra evaluations (with a teammate, in 2v2 rooms), the champion gate its
+snapshots must pass, the recipe its snapshots record, and notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
 the rest against the run's registry: the models it names, their networks, and the
@@ -56,7 +56,7 @@ from bot.training.lineups.seats import (
     PoolSampling,
     seat_rule_based,
 )
-from bot.training.registry.model_metadata import RecipeVersion
+from bot.training.registry.model_metadata import RecipeVersion, first_to_label
 
 if TYPE_CHECKING:
     from bot.training.registry import ModelMetadata, ModelRegistry
@@ -276,6 +276,11 @@ class TeamLineup(BaseModel):
     @classmethod
     def _no_kill_target(cls, value: Any) -> Any:
         if isinstance(value, dict) and "kill_target" in value:
+            if not {"teammates", "opponents"} & value.keys():
+                raise ValueError(
+                    "seats: missing; a kill-target lineup is "
+                    "{seats: [seat, ...], kill_target: true}"
+                )
             raise ValueError(
                 "kill_target: a 2v2 lineup cannot play to a kill target; its rooms "
                 "play until one team is out"
@@ -303,13 +308,13 @@ def _lineup_kind(value: Any) -> str:
     """Which form a lineup takes: a mapping with `seats`, any other mapping for a
     team lineup, else a list of seats."""
     if isinstance(value, SeatLineup) or (isinstance(value, dict) and "seats" in value):
-        return "mapping"
-    return "team" if isinstance(value, dict | TeamLineup) else "seats"
+        return "seats_mapping"
+    return "team" if isinstance(value, dict | TeamLineup) else "list"
 
 
 Lineup = Annotated[
-    Annotated[list[Seat], Tag("seats")]
-    | Annotated[SeatLineup, Tag("mapping")]
+    Annotated[list[Seat], Tag("list")]
+    | Annotated[SeatLineup, Tag("seats_mapping")]
     | Annotated[TeamLineup, Tag("team")],
     Discriminator(_lineup_kind),
 ]
@@ -653,10 +658,9 @@ class LineupSpec(RoomSettings):
     def lineup_labels(self) -> list[str]:
         """Each lineup for display (`lineup_label`), a kill-target one after its
         format, such as `first to 5: pool`."""
-        kills = None if self.kill_target is None else self.kill_target.kills
         return [
-            f"first to {kills}: {lineup_label(lineup)}"
-            if plays_kill_target(lineup)
+            f"{first_to_label(self.kill_target.kills)}: {lineup_label(lineup)}"
+            if self.kill_target is not None and plays_kill_target(lineup)
             else lineup_label(lineup)
             for lineup in self.lineups
         ]

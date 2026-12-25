@@ -858,7 +858,8 @@ class SteppedVecEnv(VecEnv):
         stats = self._player_stats(result)
         reward, terminated, truncated, reason = self._score(env_index, room, stats)
         self._note_deaths(env_index, room, stats)
-        # A kill-target match can be won at the step limit too.
+        # A kill-target match can be won at the step limit too. It stays truncated,
+        # so the learner also bootstraps from its last observation.
         ended = terminated or (truncated and self._termination_config.any_player)
         if ended and self._trackers[env_index].outcome == "win":
             reward += self._win_reward

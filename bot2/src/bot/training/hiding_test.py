@@ -51,6 +51,7 @@ from bot.training.opponent_pool import (
 )
 from bot.training.policy_rollout import Policy, PolicyEvaluation, newcombe_interval
 from bot.training.registry import ModelRegistry
+from bot.training.registry.model_metadata import first_to_label
 
 DEFAULT_EPISODES = 1_792
 """Matches per group: 224 on each of the eight maps."""
@@ -145,7 +146,7 @@ class HidingTestConfig:
     def match_format(self) -> str:
         """The format of its matches, for display and the report."""
         return (
-            "one life" if self.kill_target is None else f"first to {self.kill_target}"
+            "one life" if self.kill_target is None else first_to_label(self.kill_target)
         )
 
     @property

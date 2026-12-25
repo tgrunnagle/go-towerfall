@@ -222,6 +222,13 @@ class TestGateConfig:
             load_gate_config(file)
 
 
+COMBINATIONS: dict[str, Any] = {
+    "generations": 3,
+    "targets": [[0.55, 0.56, 0.58], [0.38, 0.39, 0.40], [0.28, 0.29, 0.30]],
+    "episodes": 224,
+}
+
+
 class TestChampionGate:
     """The gate's cells, their order, and where it stops."""
 
@@ -512,15 +519,12 @@ class TestChampionGate:
         assert result.cells[0].draws == 224
         assert result.cells[0].outcome == "fail"
 
-    @pytest.mark.parametrize("combinations", [None, "with"])
-    def test_kill_target_cell(self, combinations: str | None) -> None:
+    @pytest.mark.parametrize("base", [{}, {"combinations": COMBINATIONS}])
+    def test_kill_target_cell(self, base: dict[str, Any]) -> None:
         """AC3.1 of #505: with kill_target, a gate with previous champions, of either
         kind, ends with a 1v1 to that many kills against the newest, on the gate's
         scenarios without sudden death. Its result is in the report, and a rate below
         its threshold fails the gate. Champion 0's plan does not change."""
-        base: dict[str, Any] = {}
-        if combinations is not None:
-            base["combinations"] = COMBINATIONS
         block = {"kills": 3, "threshold": 0.55, "episodes": 448}
         plain, config = GateConfig(**base), GateConfig(**base, kill_target=block)
 
@@ -723,13 +727,6 @@ class FakeScenarioEnv(VecEnv):
         self, wrapper_class: type, indices: VecEnvIndices = None
     ) -> list[bool]:
         return [False] * self.num_envs
-
-
-COMBINATIONS: dict[str, Any] = {
-    "generations": 3,
-    "targets": [[0.55, 0.56, 0.58], [0.38, 0.39, 0.40], [0.28, 0.29, 0.30]],
-    "episodes": 224,
-}
 
 
 def _combined_rates(previous: Sequence[str]) -> dict[tuple[str, ...], Any]:

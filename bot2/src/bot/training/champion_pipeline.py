@@ -387,9 +387,14 @@ class PipelineConfig(BaseModel):
         )
 
 
+LineupValue = list[list[str]] | dict[str, Any]
+"""A lineup as a spec file has it: its seats, or a mapping (a kill-target lineup or a
+team lineup)."""
+
+
 def challenger_lineups(
     previous: list[str], *, kill_target: bool = False, combinations: bool = False
-) -> list[Any]:
+) -> list[LineupValue]:
     """A challenger run's lineups, as the values of its spec file.
 
     Champion 0: a stationary seat, the rule-based bot, the varied rule-based bot,
@@ -412,7 +417,7 @@ def challenger_lineups(
             target it changes nothing
     """
 
-    def to_target(*seats: list[str]) -> Any:
+    def to_target(*seats: list[str]) -> LineupValue:
         """A lineup that plays to the kill target, if there is one."""
         return {"seats": list(seats), "kill_target": True} if kill_target else [*seats]
 
@@ -425,7 +430,7 @@ def challenger_lineups(
         ]
     newest, second = previous[0], previous[min(1, len(previous) - 1)]
     more = kill_target and combinations
-    lineups = [
+    lineups: list[LineupValue] = [
         to_target([LATEST]),
         [list(previous)],
         to_target([POOL]),

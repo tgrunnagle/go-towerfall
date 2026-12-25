@@ -30,7 +30,9 @@ NOT_RECIPE: tuple[str, ...] = (
     "planned_steps",
     "stop_step",
     "rooms_per_worker",
-    # What judges and saves a model, not what trains it
+    # What judges and saves a model, not what trains it. A pipeline's gate with
+    # combinations also adds training lineups beside a kill_target block; like the
+    # lineups themselves, that is not in the recipe.
     "gate",
     "snapshot_interval",
     "checkpoint_interval",

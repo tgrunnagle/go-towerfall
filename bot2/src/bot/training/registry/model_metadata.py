@@ -68,7 +68,10 @@ class PlayCounts(BaseModel):
     """How an evaluation's episodes were decided, and what the agent did in them.
 
     wins_by_arrow, wins_by_stomp and wins_without_kill sum to the evaluation's
-    wins, and losses_by_arrow, losses_by_stomp and losses_by_other to its losses.
+    wins, and losses_by_arrow, losses_by_stomp and losses_by_other to its losses. In
+    kill-target matches a win or loss counts by the kill or death that came last, and a
+    free-for-all lost to an opponent's kills without a death of the agent has no cause,
+    so there the losses by cause can sum to fewer than the losses.
 
     Attributes:
         wins_by_arrow: Episodes won with an arrow
@@ -82,7 +85,8 @@ class PlayCounts(BaseModel):
             such as spikes, lava or the agent's own bomb; 0 in metadata written
             before it existed
         trades: Episodes in which the agent and an opponent died in the same
-            step; they are losses too
+            step. With one life they are losses too; a kill-target match goes on
+            after one, and can still be won
         avg_catches: Arrows the agent caught per episode
         avg_shots: Arrows the agent shot per episode
         avg_dashes: Dashes the agent started per episode
@@ -148,8 +152,9 @@ class OpponentEvaluation(BaseModel):
     """A model's measured win rate against one opponent, or several copies of it.
 
     Counts come from evaluation episodes of one life, last one standing or a kill
-    target, with actions sampled from the policy; the interval is the 95% Wilson score interval of the win
-    rate (wins over completed episodes, draws counted as not won).
+    target, with actions sampled from the policy; the interval is the 95% Wilson
+    score interval of the win rate (wins over completed episodes, draws counted as
+    not won).
 
     Attributes:
         opponent: The opponent evaluated against (a stage name, such as
@@ -226,7 +231,12 @@ def evaluation_label(
     label = seats_label(seats)
     if teammate is not None:
         label += f" with {teammate}"
-    return label if kill_target is None else f"{label}, first to {kill_target}"
+    return label if kill_target is None else f"{label}, {first_to_label(kill_target)}"
+
+
+def first_to_label(kills: int) -> str:
+    """The format of kill-target matches, for display, such as "first to 5"."""
+    return f"first to {kills}"
 
 
 def seats_label(seats: Sequence[str]) -> str:

@@ -90,7 +90,8 @@ class TerminationConfig:
             negative experiences. Set to None to disable.
         max_opponent_deaths: End episode after opponent dies N times.
             Useful for target practice scenarios. Set to None to disable.
-        target_kills: End episode when agent achieves N kills.
+        target_kills: End episode when the agent, or with any_player any player,
+            achieves N kills.
             Useful for goal-conditioned training. Set to None to disable.
         target_score_diff: End episode when |kills - deaths| reaches threshold.
             Useful for competitive scenarios. Set to None to disable.
@@ -121,7 +122,7 @@ class TerminationConfig:
     max_opponent_deaths: int | None = None  # End if opponent dies N times
 
     # Kill-based termination
-    target_kills: int | None = None  # End when agent achieves N kills
+    target_kills: int | None = None  # End when the agent (any_player: anyone) has N
 
     # Score-based termination
     target_score_diff: int | None = None  # End when |kills - deaths| reaches threshold

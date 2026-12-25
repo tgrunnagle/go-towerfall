@@ -1147,9 +1147,9 @@ def hiding_test_command(
     of its observation hidden at a time.
 
     Plays 1v1 matches, of one life or to a kill target, on every map and scenario
-    against an unmodified copy of the model. Per input group, prints the decisive win rate with its 95% Wilson
-    interval, its difference from the row that hides nothing with Newcombe's 95%
-    interval, and how much the mechanics came up. A group whose difference lies
+    against an unmodified copy of the model. Per input group, prints the decisive win
+    rate with its 95% Wilson interval, its difference from the row that hides nothing
+    with Newcombe's 95% interval, and how much the mechanics came up. A group whose difference lies
     below 0 is one the model uses; one whose interval holds 0 may still be used.
     Records nothing in the registry.
 

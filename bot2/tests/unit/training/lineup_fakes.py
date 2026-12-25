@@ -5,9 +5,8 @@ it replaces torch with a stub, and a test checks that the stub is what it gets.
 
 `fake_worker_env` builds a worker's environment on `FakeTrainingServer`, so the
 opponents the worker builds really play. It can record each episode's draw, the
-reward config its rooms score with, how its episodes end and whether the real torch is loaded to files
-in a directory, and fail or stall on a
-chosen step.
+reward config its rooms score with, how its episodes end and whether the real torch
+is loaded to files in a directory, and fail or stall on a chosen step.
 """
 
 from __future__ import annotations

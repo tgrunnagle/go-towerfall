@@ -39,8 +39,9 @@ After each step the caller keeps `controls_in_effect(wanted, player)` as the
 next step's previous controls, so a jump, dive or dash held through death is
 pressed again on respawn. A caller that steps several ticks at once may never see
 the player dead, as it can die and respawn within the step; one told of the death
-applies `controls_after_death` to the controls it keeps. The observation is built with `wanted` itself, the
-controls the policy chose, so it can tell a cancel from a release.
+applies `controls_after_death` to the controls it keeps. The observation is built
+with `wanted` itself, the controls the policy chose, so it can tell a cancel from a
+release.
 
 Usage:
     from bot.controls import CONTROL_DIMS, Controls, map_controls

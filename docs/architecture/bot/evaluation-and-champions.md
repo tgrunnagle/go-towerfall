@@ -123,8 +123,10 @@ up to three opponents and 2v2, gives a run after champion 0 three more lineups:
 | Champion *k* | `[latest]`, `[pool]`, `[rule_based_varied]` | the previous champions' seat, the free-for-all |
 | Champion *k*, gate with `combinations` | `[latest]`, `[pool]`, `[rule_based_varied]`, `[rule_based]`, the free-for-all of `[champion k-1]` and `[pool]` | the previous champions' seat, a free-for-all of `[champion k-1]`, `[champion k-2]` (*k*-1 without one) and `[pool]`, and 2v2 with teammate `[latest]` against `[champion k-1]` and `[pool]` |
 
-Without the block, `combinations` does not change the lineups. The block is part of the recipe, and
-scenarios with sudden death `on` are refused with it.
+Without the block, `combinations` does not change the lineups. The block is part of the recipe, but
+the gate and the lineups are not, so adding `combinations` beside the block, or taking it away,
+changes the lineups of the next champions under the same `recipe_version`: raise the version by hand
+to mark it. With the block, scenarios with sudden death `on` are refused.
 
 **Promotion** registers the passing snapshot in `<out>/champions/`, the champions registry every
 difficulty shares so IDs never collide, as that registry's next generation (`register_copy`). Its
