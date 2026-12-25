@@ -197,9 +197,15 @@ class CurriculumSession:
             Whether all have passed now; False if the curriculum was stopped
 
         Raises:
-            CurriculumError: If a run fails or a gate is not passed
+            CurriculumError: If a run fails, a gate is not passed, or the recorded
+                configuration cannot be used
         """
-        base = OrchestratorConfig.from_record(self._curriculum.config)
+        try:
+            base = OrchestratorConfig.from_record(self._curriculum.config)
+        except (TypeError, ValueError) as e:
+            raise CurriculumError(
+                f"its recorded configuration is not valid here: {e}"
+            ) from e
         init_model_id = base.init_model_id
         for index, record in enumerate(self._curriculum.steps):
             if not record.passed:

@@ -30,12 +30,13 @@ def room(
     *,
     me: dict[str, Any] | None = None,
     foe: dict[str, Any] | None = None,
+    mate: dict[str, Any] | None = None,
 ) -> GameState:
     """The agent at x 200 and its opponent at x 600, unless they say otherwise."""
     players = {
         ME: {**player_state(ME, x=200.0), **(me or {})},
         FOE: {**player_state(FOE, x=600.0), **(foe or {})},
-        MATE: player_state(MATE, x=230.0),
+        MATE: {**player_state(MATE, x=230.0), **(mate or {})},
     }
     return GameState(
         players={i: PlayerState.model_validate(p) for i, p in players.items()},
@@ -251,6 +252,19 @@ class TestSelfLanding:
         """AC1.4: nothing counts when the arrow lands nearer to the opponent or outside
         the radius, has an item's power, is another player's, or was dropped."""
         assert play(*steps, start=start) == [0] * len(steps)
+
+    def test_the_nearest_living_opponent_counts(self) -> None:
+        """In a free-for-all an arrow nearer to either opponent is free, whichever is
+        listed first, and a dead opponent beside it does not make it so."""
+        for opponents in ([FOE, MATE], [MATE, FOE]):
+            for dead, landings in ((False, 0), (True, 1)):
+                other = {"x": 240.0, "dead": dead}
+                tracker = SelfLandingTracker(radius_px=60)
+                tracker.reset(room(mate=other), stats())
+                in_flight = room({"a": flying(230)}, mate=other)
+                assert tracker.update(in_flight, SHOT, ME, opponents) == 0
+                landed = room({"a": arrow(230)}, mate=other)
+                assert tracker.update(landed, SHOT, ME, opponents) == landings
 
     def test_an_episode_starts_afresh(self) -> None:
         """An arrow in flight at the end of an episode is not one of the next."""

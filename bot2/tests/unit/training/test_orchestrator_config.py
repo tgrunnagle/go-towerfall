@@ -50,7 +50,7 @@ class TestOrchestratorConfig:
             "arrow_pickup_reward_window_sec": 3.0,
         }
         assert OrchestratorConfig.from_record(record) == config
-        with pytest.raises(TypeError, match="arrow_pickup_reward"):
+        with pytest.raises(ValueError, match="arrow_pickup_reward 0.05, a reward that"):
             OrchestratorConfig.from_record({**record, "arrow_pickup_reward": 0.05})
 
     def test_self_play_defaults(self) -> None:
@@ -70,6 +70,10 @@ class TestOrchestratorConfig:
                 "opponent_model_id names one fixed opponent",
             ),
             ({"snapshot_interval": 0}, "snapshot_interval must be at least 1"),
+            (
+                {"self_landing_penalty": 0.02},
+                "self_landing_penalty must be at most 0",
+            ),
             (
                 {"arrows_held_cap": 0},
                 "arrows_held_cap must be at least 1",

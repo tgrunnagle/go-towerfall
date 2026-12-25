@@ -9,8 +9,7 @@
 #   uv run python scripts/train_pipeline.py config/mechanics.yaml --difficulty hard \
 #       --url http://localhost:<backend port> --out checkpoints/mechanics
 
-# Version 1 was the mix before kill-target matches: one life, the server's 10 s between
-# items, and no reward for items or arrows.
+# The version of config/pipeline.yaml, whose mix and rewards this config shares.
 recipe_version: 2
 
 difficulties:

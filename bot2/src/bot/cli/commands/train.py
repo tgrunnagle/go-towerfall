@@ -505,8 +505,8 @@ def resume(
         except (TypeError, ValueError) as e:
             print_error(
                 f"Run '{run_id}' cannot be resumed: its recorded configuration is "
-                f"not valid here (runs recorded before the SB3 format cannot be "
-                f"resumed): {e}"
+                f"not valid here, as that of any run from before the SB3 format is "
+                f"not: {e}"
             )
             raise typer.Exit(1)
         try:

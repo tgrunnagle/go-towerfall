@@ -482,7 +482,13 @@ class TestStandardRewardFunction:
     @pytest.mark.parametrize(
         ("field", "value"),
         [
+            ("arrows_held_reward", -0.05),
+            ("arrows_held_reward", float("nan")),
+            ("arrows_held_reward", float("inf")),
             ("arrows_held_cap", 0),
+            ("self_landing_penalty", 0.02),
+            ("self_landing_penalty", float("nan")),
+            ("self_landing_penalty", float("-inf")),
             ("self_landing_radius_px", 0.0),
             ("self_landing_radius_px", float("nan")),
             ("self_landing_radius_px", float("inf")),

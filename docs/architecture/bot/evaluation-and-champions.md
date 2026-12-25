@@ -6,6 +6,7 @@
 > [`bot2/src/bot/training/champion_pipeline.py`](../../../bot2/src/bot/training/champion_pipeline.py),
 > [`bot2/scripts/train_pipeline.py`](../../../bot2/scripts/train_pipeline.py),
 > [`bot2/config/pipeline.yaml`](../../../bot2/config/pipeline.yaml),
+> [`bot2/config/mechanics.yaml`](../../../bot2/config/mechanics.yaml),
 > [`bot2/src/bot/training/policy_rollout.py`](../../../bot2/src/bot/training/policy_rollout.py)
 >
 > **Related**: [Champion gate](champion-gate.md), [Lineup trainer](lineups.md), [Model registry and metrics](registry.md), [Training
@@ -20,6 +21,7 @@
 | [recipe.py](../../../bot2/src/bot/training/recipe.py) | `NOT_RECIPE`, `recipe_settings()`, `recipe_fingerprint()`, `changed_settings()` - The recipe and its fingerprint |
 | [train_pipeline.py](../../../bot2/scripts/train_pipeline.py) | The script that runs a pipeline config |
 | [pipeline.yaml](../../../bot2/config/pipeline.yaml) | The pipeline config, with the defaults |
+| [mechanics.yaml](../../../bot2/config/mechanics.yaml) | The config of one hard lineage from the shipped models |
 
 The lineup trainer registers every snapshot, whatever its strength. The champion pipeline trains a
 line of models that each beat the last, for one difficulty per run. Difficulty, champion and
@@ -167,10 +169,10 @@ every difficulty in turn, is refused, naming the file: nothing is migrated.
 the champions registry, where `register_copy` chooses the next generation under the registry's file
 lock, so champions promoted at once get distinct IDs, and each lineage plays only its own champions,
 from a fresh champion 0, so no lineage depends on another. Give each run its own game server, such as
-a `task compose DEPLOY_NAME=<difficulty>` deployment for its `--url`: a run on the committed template
+a `task compose DEPLOY_NAME=<difficulty>` deployment for its `--url`: a run on `pipeline.yaml`
 uses 4 × 32 + 16 = 144 stepped rooms for champion 0 and 5 × 32 + 16 = 176 after, and one server
 holds at most 256 ([HTTP API](../backend/http-api.md)). Eight lineups, with `kill_target` and
-`combinations`, fit only with a `rooms_per_worker` of at most 30 (8 × 30 + 16 = 256).
+`combinations`, fit only with a `rooms_per_worker` of at most 30, as in `mechanics.yaml` (8 × 30 + 16 = 256).
 
 > **Warning.** Upgrade every checkout that uses an `--out` before using it with this layout. A
 > checkout from before recipes refuses a `lineage.json` that has them, as an unknown key. A still

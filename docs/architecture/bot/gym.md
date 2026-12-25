@@ -237,7 +237,7 @@ lineup spec, sets them.
 - `item_pickup_reward` is earned by each [item
   pickup](../backend/training-step.md#training-step-api) of the agent. Arrow pickups earn nothing
   themselves; they are only counted in the episode's info.
-- `arrows_held_reward` is paid on the change in `min(arrows held, arrows_held_cap)` (cap 2, at least
+- `arrows_held_reward` (0 or above) is paid on the change in `min(arrows held, arrows_held_cap)` (cap 2, at least
   1) over a step: gained for each arrow up to the cap, however it came (a pickup or a catch), and
   taken back for each one lost. Shooting an arrow and picking it up cancel out, so it cannot be
   farmed. A death's step pays nothing and the count starts again from the arrows the agent has when

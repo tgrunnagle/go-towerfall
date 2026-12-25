@@ -76,15 +76,30 @@ class RewardConfig:
     self_landing_radius_px: float = DEFAULT_SELF_LANDING_RADIUS_PX
 
     def __post_init__(self) -> None:
-        check_arrow_rewards(self.arrows_held_cap, self.self_landing_radius_px)
+        check_arrow_rewards(
+            self.arrows_held_reward,
+            self.arrows_held_cap,
+            self.self_landing_penalty,
+            self.self_landing_radius_px,
+        )
 
 
-def check_arrow_rewards(arrows_held_cap: int, self_landing_radius_px: float) -> None:
-    """Raise if the arrows-held cap or the self-landing radius could count nothing.
+def check_arrow_rewards(
+    arrows_held_reward: float,
+    arrows_held_cap: int,
+    self_landing_penalty: float,
+    self_landing_radius_px: float,
+) -> None:
+    """Raise if the arrows-held reward or the self-landing penalty could be farmed, or
+    could count nothing.
 
     Raises:
         ValueError: Naming the setting that is out of range
     """
+    if not (arrows_held_reward >= 0 and math.isfinite(arrows_held_reward)):
+        raise ValueError("arrows_held_reward must be at least 0 and finite")
+    if not (self_landing_penalty <= 0 and math.isfinite(self_landing_penalty)):
+        raise ValueError("self_landing_penalty must be at most 0 and finite")
     if arrows_held_cap < 1:
         raise ValueError("arrows_held_cap must be at least 1")
     if not (self_landing_radius_px > 0 and math.isfinite(self_landing_radius_px)):

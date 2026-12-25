@@ -331,7 +331,12 @@ class OrchestratorConfig:
                 "not use; remove one of them (init_model_id sets the model the "
                 "learner starts from)"
             )
-        check_arrow_rewards(self.arrows_held_cap, self.self_landing_radius_px)
+        check_arrow_rewards(
+            self.arrows_held_reward,
+            self.arrows_held_cap,
+            self.self_landing_penalty,
+            self.self_landing_radius_px,
+        )
         if self.snapshot_interval < 1:
             raise ValueError("snapshot_interval must be at least 1")
         if self.num_envs < 1:
@@ -474,15 +479,24 @@ class OrchestratorConfig:
         """The configuration a run or curriculum recorded, for resuming it.
 
         Records from before the arrow pickup reward was removed hold its settings. They
-        are dropped if the reward was off, which trains the same; `from_dict` refuses
-        them otherwise.
+        are dropped if the reward was off, which trains the same.
 
         Args:
             data: What `to_dict` returned when the run was recorded
+
+        Raises:
+            ValueError: If it was trained with the removed reward, or a value is out of
+                range
+            TypeError: If it has a setting that does not exist
         """
-        if not data.get("arrow_pickup_reward"):
-            data = {k: v for k, v in data.items() if k not in REMOVED_REWARD_KEYS}
-        return cls.from_dict(data)
+        if data.get("arrow_pickup_reward"):
+            raise ValueError(
+                f"it trained with arrow_pickup_reward {data['arrow_pickup_reward']}, "
+                "a reward that has been removed"
+            )
+        return cls.from_dict(
+            {k: v for k, v in data.items() if k not in REMOVED_REWARD_KEYS}
+        )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "OrchestratorConfig":

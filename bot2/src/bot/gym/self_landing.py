@@ -31,9 +31,7 @@ from typing import Any
 
 from bot.geometry import wrapped_displacement
 from bot.models import ArrowState, GameState, PlayerState
-
-SHIELD = "shield"
-"""The player item that saves its holder from one death."""
+from bot.models.constants import SHIELD_KIND
 
 
 class SelfLandingTracker:
@@ -132,8 +130,8 @@ class SelfLandingTracker:
         return any(
             p != agent_id and self._new(stats, p, "deaths") > 0 for p in stats
         ) or any(
-            SHIELD in player.effects
-            and (i not in state.players or SHIELD not in state.players[i].effects)
+            SHIELD_KIND in player.effects
+            and (i not in state.players or SHIELD_KIND not in state.players[i].effects)
             for i, player in before.players.items()
         )
 

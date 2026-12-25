@@ -159,9 +159,9 @@ class Rewards(BaseModel):
     win_reward: float = 0.0
     teammate_kill_reward: float = 0.0
     item_pickup_reward: float = 0.0
-    arrows_held_reward: float = 0.0
+    arrows_held_reward: float = Field(0.0, ge=0, allow_inf_nan=False)
     arrows_held_cap: int = Field(DEFAULT_ARROWS_HELD_CAP, ge=1)
-    self_landing_penalty: float = 0.0
+    self_landing_penalty: float = Field(0.0, le=0, allow_inf_nan=False)
     self_landing_radius_px: float = Field(
         DEFAULT_SELF_LANDING_RADIUS_PX, gt=0, allow_inf_nan=False
     )

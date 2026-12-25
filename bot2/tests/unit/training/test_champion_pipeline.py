@@ -505,14 +505,30 @@ class TestPipelineConfig:
         self, difficulty: Difficulty, fingerprint: str
     ) -> None:
         """AC2.1 of #506: a config that keeps the version 1 mix has the fingerprint it
-        had before the reward settings changed, so its lineage can go on. The values
-        are those config/pipeline.yaml had then."""
-        path = _BOT2 / "config" / "pipeline.yaml"
-        values = yaml.safe_load(path.read_text(encoding="utf-8"))
-        values["recipe_version"] = 1
-        del values["challenger"]["kill_target"]
-        del values["challenger"]["item_drop_interval_sec"]
-        config = PipelineConfig.model_validate(values)
+        had before the reward settings changed, so its lineage can go on.
+
+        The criterion names config/generations.yaml, which the repository has never
+        held. These are the recipe's values that config/pipeline.yaml had at version
+        1, kept here so that later changes to that file do not matter."""
+        config = PipelineConfig.model_validate(
+            {
+                "recipe_version": 1,
+                "difficulties": [
+                    {"name": "easy", "decision_steps": 6},
+                    {"name": "medium", "decision_steps": 3},
+                    {"name": "hard", "decision_steps": 1},
+                ],
+                "challenger": {
+                    "network": {"hidden_sizes": [256, 256], "activation": "tanh"},
+                    "learning_rate": {"start": 3.0e-4, "floor": 0.1},
+                    "entropy": {"start": 0.01, "end": 0.003},
+                    "ppo": {"n_steps": 256, "batch_size": 4096, "n_epochs": 4},
+                    "free_for_all_reward": {"kill_reward": 0.3, "win_reward": 1.0},
+                    "max_episode_steps": 750,
+                    "scenario_episodes": 20,
+                },
+            }
+        )
         assert config.recipe(difficulty).fingerprint == fingerprint
 
     @pytest.mark.parametrize(

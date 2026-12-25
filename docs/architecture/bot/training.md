@@ -76,7 +76,9 @@ apart from the device: when a `--config` file's `ppo_config` differs, the CLI wa
 fields, and the registered metadata records the values the model trained with. A checkpoint already
 at `total_timesteps` has nothing to train and is refused, except on a plain `--run-id` resume, which
 evaluates and registers a run whose final evaluation failed. A resumed run records its new
-checkpoints, so it can be resumed again. A file that is not an SB3 archive (such as a checkpoint
+checkpoints, so it can be resumed again. A run or curriculum recorded with the settings of the removed
+`arrow_pickup_reward` resumes without them if that reward was 0 (`OrchestratorConfig.from_record`), and
+is refused, saying why, if it was not. A file that is not an SB3 archive (such as a checkpoint
 written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3
 format. When training stops on an error, an environment error included, the orchestrator saves a
 checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. **Only a run that

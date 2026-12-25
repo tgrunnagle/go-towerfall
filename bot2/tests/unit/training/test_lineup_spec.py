@@ -134,6 +134,21 @@ class TestLineupSpec:
             ({"stop_step": 20_000}, "stop_step", "exceeds planned_steps"),
             ({"unknown": 1}, "unknown", "Extra inputs are not permitted"),
             (
+                {"one_v_one_reward": {"arrows_held_reward": -0.05}},
+                "one_v_one_reward.arrows_held_reward",
+                "greater than or equal to 0",
+            ),
+            (
+                {"free_for_all_reward": {"self_landing_penalty": 0.02}},
+                "free_for_all_reward.self_landing_penalty",
+                "less than or equal to 0",
+            ),
+            (
+                {"team_reward": {"self_landing_penalty": float("-inf")}},
+                "team_reward.self_landing_penalty",
+                "finite number",
+            ),
+            (
                 {"one_v_one_reward": {"arrows_held_cap": 0}},
                 "one_v_one_reward.arrows_held_cap",
                 "greater than or equal to 1",
