@@ -189,6 +189,50 @@ class TestLineupTrainer:
         assert not any(s.spikes for s in result.scenarios if s.map_type == "foundry")
         assert sum(result.scenarios.values()) == sum(result.episodes)
 
+    def test_kill_target_lineups(self, tmp_path: Path) -> None:
+        """A kill-target 1v1 and free-for-all beside a one-life lineup: each worker's
+        rooms end, reward and draw as its format says, the run's result labels the
+        lineups, and the snapshot records the block."""
+        records = tmp_path / "records"
+        records.mkdir()
+        result = make_trainer(
+            tmp_path,
+            spec=write_spec(
+                tmp_path / "spec.yaml",
+                kill_target={"kills": 2, "max_episode_steps": 9},
+                lineups=[
+                    {"seats": [["latest"]], "kill_target": True},
+                    {"seats": [["pool"], ["rule_based"]], "kill_target": True},
+                    [["rule_based"]],
+                ],
+                scenarios={"maps": ["default"], "sudden_death": "either"},
+                lava_delay_sec=5,
+                ppo={"n_steps": 100, "batch_size": 100, "n_epochs": 1},
+            ),
+            record_dir=records,
+            stop_after=1800,
+        ).run()
+
+        assert result.lineups == [
+            "first to 2: latest",
+            "first to 2: pool + rule_based",
+            "rule_based",
+        ]
+        ends = [r[0] for _, r in sorted(read_records(records, "episode_end").items())]
+        assert [
+            (e["target_kills"], e["any_player"], e["max_deaths"], e["max_timesteps"])
+            for e in ends
+        ] == [(2, True, None, 9), (2, True, None, 9), (None, False, 1, 5)]
+        rewards = [r[0] for _, r in sorted(read_records(records, "reward").items())]
+        assert [r["win_reward"] for r in rewards] == [1.0, 1.0, 0.0]
+        drawn = [r[0] for _, r in sorted(read_records(records, "scenarios").items())]
+        assert [
+            (d["scenarios"]["spec"]["sudden_death"], d["scenarios"]["lava_delay_sec"])
+            for d in drawn
+        ] == [("off", None), ("off", None), ("either", 5)]
+        [snapshot] = result.snapshots
+        assert snapshot.hyperparameters["kill_target"]["kills"] == 2
+
     def test_team_lineup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """AC3.5, AC3.4, AC4.2: a team lineup whose only latest is its teammate
         seat plays the latest weights there, its rooms are 2v2 with team_reward,
@@ -433,6 +477,37 @@ class TestLineupTrainer:
             ("ppo_gen_000", 1, None, GATE_EPISODES),
             ("ppo_gen_000", 2, None, GATE_EPISODES),
             ("ppo_gen_000", 2, "itself", GATE_EPISODES),
+        ]
+
+    def test_kill_target_gate_evaluation(self, tmp_path: Path) -> None:
+        """AC3.1 of #505: the snapshot records the kill-target cell apart from the
+        one-life cell against the same champion, each with its own episodes."""
+        gate = {
+            "config": small_gate(
+                combinations={
+                    "generations": 1,
+                    "targets": [[0.5]],
+                    "episodes": GATE_EPISODES,
+                },
+                kill_target={"kills": 3, "threshold": 0.3, "episodes": 6},
+            ),
+            "previous": ["ppo_gen_000"],
+        }
+        result = make_trainer(
+            tmp_path,
+            spec=write_spec(tmp_path / "spec.yaml", gate=gate),
+            gate_player_factory=ScriptedGates([True]),
+            gate_layouts=gate_layouts,
+        ).run()
+
+        assert result.passed is not None
+        assert [
+            (e.opponent_label, e.kill_target, e.episodes, e.wins)
+            for e in result.passed.evaluations
+        ] == [
+            ("rule_based", None, GATE_EPISODES, GATE_EPISODES),
+            ("ppo_gen_000", None, GATE_EPISODES, GATE_EPISODES),
+            ("ppo_gen_000, first to 3", 3, 6, 6),
         ]
 
     def test_gate_cut_short_is_retaken(self, tmp_path: Path) -> None:

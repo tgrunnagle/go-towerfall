@@ -61,12 +61,13 @@ from bot.models.scenarios import (
     ScenarioSettings,
 )
 from bot.training.champion_gate import (
-    ITSELF,
     CellPlayer,
     CellResult,
     ChampionGate,
     EnvCellPlayer,
+    GateCell,
     GateConfig,
+    GateKillTarget,
     GateResult,
     server_layouts,
 )
@@ -85,8 +86,8 @@ from bot.training.lineups.spec import (
     SpecFile,
     TeamLineup,
     check_spec,
-    lineup_label,
     opponent_seats,
+    plays_kill_target,
     teammate_seats,
 )
 from bot.training.lineups.vec_env import LineupVecEnv
@@ -241,6 +242,10 @@ def is_committed_registry(path: str | Path) -> bool:
     return normal(Path(path)) == normal(COMMITTED_REGISTRY_DIR)
 
 
+PlayedKey = tuple[tuple[str, ...], bool, GateKillTarget | None]
+"""An opponent cell of a gate: its opponents, whether it is 2v2, and its kill target."""
+
+
 @dataclass
 class LineupRunResult:
     """What a run did.
@@ -251,6 +256,7 @@ class LineupRunResult:
         interrupted: Whether it ended on Ctrl+C
         stopped: Whether a STOP file ended it
         passed: The snapshot that passed the spec's gate and stopped the run
+        lineups: The spec's lineups for display (`LineupSpec.lineup_labels`)
         episodes: Training episodes finished in each lineup's rooms
         scenarios: Training episodes finished in each scenario, from the
             episodes' infos
@@ -261,6 +267,7 @@ class LineupRunResult:
     interrupted: bool = False
     stopped: bool = False
     passed: ModelMetadata | None = None
+    lineups: list[str] = field(default_factory=list)
     episodes: list[int] = field(default_factory=list)
     scenarios: Counter[Scenario] = field(default_factory=Counter)
 
@@ -515,6 +522,7 @@ class LineupTrainer:
             raise
         self._run = _Run(registry, policies, pool, start, env, learner)
         self._recent = [deque(maxlen=RECENT_EPISODES) for _ in self.spec.lineups]
+        self._result.lineups = self.spec.lineup_labels()
         self._result.episodes = [0] * len(self.spec.lineups)
         self._init_progress()
 
@@ -561,6 +569,11 @@ class LineupTrainer:
             model_id: policies.decision_ticks(model_id) for model_id in needed
         }
         spec = self.spec
+        # Each lineup's kill-target settings, or None for one life or last standing
+        targets = [
+            spec.kill_target if plays_kill_target(lineup) else None
+            for lineup in spec.lineups
+        ]
         return [
             WorkerConfig(
                 index=index,
@@ -569,7 +582,8 @@ class LineupTrainer:
                 seed=spec.seed,
                 lineup=tuple(tuple(seat) for seat in opponent_seats(lineup)),
                 teammates=tuple(tuple(seat) for seat in teammate_seats(lineup)),
-                max_episode_steps=spec.max_episode_steps,
+                kill_target=None if target is None else target.kills,
+                max_episode_steps=(target or spec).max_episode_steps,
                 decision_steps=spec.decision_steps,
                 reward=self._lineup_reward(lineup).model_dump(),
                 sampling=spec.opponent_sampling.to_sampling(),
@@ -579,18 +593,27 @@ class LineupTrainer:
                 # no seat reads it then, as `latest` needs init_model_id.
                 pool=PoolState(list(pool.model_ids), self.latest or ""),
                 room_settings=spec.room_settings,
-                scenarios=spec.scenario_settings,
+                scenarios=(
+                    spec.scenario_settings
+                    if target is None
+                    else spec.kill_target_scenario_settings
+                ),
                 scenario_episodes=spec.scenario_episodes,
                 env_factory=self._worker_env_factory,
             )
-            for index, lineup in enumerate(spec.lineups)
+            for index, (lineup, target) in enumerate(
+                zip(spec.lineups, targets, strict=True)
+            )
         ]
 
     def _lineup_reward(self, lineup: Lineup) -> Rewards:
-        """The reward of a lineup's rooms: the team, free-for-all or 1v1 reward."""
+        """The reward of a lineup's rooms: the kill-target, team, free-for-all or 1v1
+        reward."""
+        if self.spec.kill_target is not None and plays_kill_target(lineup):
+            return self.spec.kill_target.reward
         if isinstance(lineup, TeamLineup):
             return self.spec.team_reward
-        if len(lineup) > 1:
+        if len(opponent_seats(lineup)) > 1:
             return self.spec.free_for_all_reward
         return self.spec.one_v_one_reward
 
@@ -751,7 +774,7 @@ class LineupTrainer:
         seconds = max(time.monotonic() - self._started, 1e-6)
         rate = (self.steps - self._first_step) / seconds
         logger.info("%s steps, %.0f/s", f"{self.steps:,}", rate)
-        for lineup, episodes in zip(self.spec.lineups, self._recent, strict=True):
+        for label, episodes in zip(self._result.lineups, self._recent, strict=True):
             if episodes:
                 wins = sum(outcome == "win" for outcome, _ in episodes)
                 length = sum(steps for _, steps in episodes) / len(episodes)
@@ -759,7 +782,7 @@ class LineupTrainer:
                     "  %6.1f%% won, %4.0f steps: %s",
                     100 * wins / len(episodes),
                     length,
-                    lineup_label(lineup),
+                    label,
                 )
         self._log_scenarios()
 
@@ -854,8 +877,8 @@ class LineupTrainer:
         replace_text(report, json.dumps(result.to_dict(), indent=2) + "\n")
         evaluations = [
             (
-                _cell_evaluation(cell, played[cell.cell.opponents, cell.cell.team]),
-                played[cell.cell.opponents, cell.cell.team],
+                _cell_evaluation(cell, played[_played_key(cell.cell)]),
+                played[_played_key(cell.cell)],
             )
             for cell in result.cells
             if cell.cell.episodes is not None
@@ -880,9 +903,9 @@ class LineupTrainer:
 
     def _run_gate(
         self, model_id: str
-    ) -> tuple[GateResult, dict[tuple[tuple[str, ...], bool], PolicyEvaluation]]:
+    ) -> tuple[GateResult, dict[PlayedKey, PolicyEvaluation]]:
         """Run the spec's gate on the learner, and the episodes each opponent
-        cell played, by its opponents and whether it is 2v2.
+        cell played, by its opponents and format (`_played_key`).
 
         Raises:
             _EndRun: If the stop file appears before a map of a cell, or after a
@@ -899,19 +922,21 @@ class LineupTrainer:
             config,
             state.policies,
         )
-        played: dict[tuple[tuple[str, ...], bool], PolicyEvaluation] = {}
+        played: dict[PlayedKey, PolicyEvaluation] = {}
 
         def play(
             opponents: tuple[str, ...],
             rooms: list[list[Any]],
             seed: int,
             team: bool = False,
+            kill_target: GateKillTarget | None = None,
         ) -> PolicyEvaluation:
             self._check_gate_stop(model_id)
-            evaluation = player(opponents, rooms, seed, team=team)
-            _extend(
-                played.setdefault((opponents, team), PolicyEvaluation()), evaluation
+            evaluation = player(
+                opponents, rooms, seed, team=team, kill_target=kill_target
             )
+            key = (opponents, team, kill_target)
+            _extend(played.setdefault(key, PolicyEvaluation()), evaluation)
             return evaluation
 
         def on_cell(result: CellResult) -> None:
@@ -1063,6 +1088,8 @@ class LineupTrainer:
             "free_for_all_reward": spec.free_for_all_reward.model_dump(),
             "team_reward": spec.team_reward.model_dump(),
         }
+        if spec.kill_target is not None:
+            hyperparameters["kill_target"] = spec.kill_target.model_dump()
         model_id = state.registry.register_sb3_model(
             model=state.learner,
             generation=generation,
@@ -1087,6 +1114,11 @@ class LineupTrainer:
         return state.registry.get_metadata(model_id)
 
 
+def _played_key(cell: GateCell) -> PlayedKey:
+    """What tells an opponent cell's episodes from those of the others."""
+    return cell.opponents, cell.team, cell.kill_target
+
+
 def _cell_evaluation(
     result: CellResult, played: PolicyEvaluation
 ) -> OpponentEvaluation:
@@ -1096,7 +1128,8 @@ def _cell_evaluation(
     return OpponentEvaluation(
         opponent=opponents[0] if len(set(opponents)) == 1 else ",".join(opponents),
         num_opponents=len(opponents),
-        teammate=ITSELF if result.cell.team else None,
+        teammate=result.cell.teammate,
+        kill_target=result.cell.kills,
         episodes=played.episodes,
         wins=played.wins,
         losses=played.losses,

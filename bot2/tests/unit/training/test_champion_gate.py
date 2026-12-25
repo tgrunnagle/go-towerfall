@@ -28,6 +28,7 @@ from bot.training.champion_gate import (
     GateCell,
     GateConfig,
     GateConfigError,
+    GateKillTarget,
     GateResult,
     deal_rooms,
     judge,
@@ -107,10 +108,13 @@ class ScriptedPlayer:
         rooms: list[list[Scenario]],
         seed: int,
         team: bool = False,
+        kill_target: GateKillTarget | None = None,
     ) -> PolicyEvaluation:
         self.calls.append((opponents, rooms, seed))
         if team:
             opponents = ("2v2", *opponents)
+        if kill_target is not None:
+            opponents = (f"first to {kill_target.kills}", *opponents)
         win, draw = self.rates[opponents]
         evaluation = PolicyEvaluation()
         for room in rooms:
@@ -216,6 +220,13 @@ class TestGateConfig:
         file.write_text("thresholds: [")
         with pytest.raises(GateConfigError, match="not valid YAML"):
             load_gate_config(file)
+
+
+COMBINATIONS: dict[str, Any] = {
+    "generations": 3,
+    "targets": [[0.55, 0.56, 0.58], [0.38, 0.39, 0.40], [0.28, 0.29, 0.30]],
+    "episodes": 224,
+}
 
 
 class TestChampionGate:
@@ -344,8 +355,11 @@ class TestChampionGate:
             rooms: list[list[Scenario]],
             seed: int,
             team: bool = False,
+            kill_target: GateKillTarget | None = None,
         ) -> PolicyEvaluation:
-            evaluation = player(opponents, rooms, seed, team=team)
+            evaluation = player(
+                opponents, rooms, seed, team=team, kill_target=kill_target
+            )
             played.setdefault(opponents, PolicyEvaluation())
             for name in vars(evaluation):
                 getattr(played[opponents], name).extend(getattr(evaluation, name))
@@ -505,6 +519,87 @@ class TestChampionGate:
         assert result.cells[0].draws == 224
         assert result.cells[0].outcome == "fail"
 
+    @pytest.mark.parametrize("base", [{}, {"combinations": COMBINATIONS}])
+    def test_kill_target_cell(self, base: dict[str, Any]) -> None:
+        """AC3.1 of #505: with kill_target, a gate with previous champions, of either
+        kind, ends with a 1v1 to that many kills against the newest, on the gate's
+        scenarios without sudden death. Its result is in the report, and a rate below
+        its threshold fails the gate. Champion 0's plan does not change."""
+        block = {"kills": 3, "threshold": 0.55, "episodes": 448}
+        plain, config = GateConfig(**base), GateConfig(**base, kill_target=block)
+
+        def plan(gate_config: GateConfig, previous: Sequence[str]) -> list[GateCell]:
+            return ChampionGate(gate_config, LAYOUTS, ScriptedPlayer({})).plan(previous)
+
+        assert plain.kill_target is None
+        *cells, last = plan(config, P)
+        assert cells == plan(plain, P)
+        assert (last.opponents, last.rate_kind, last.threshold, last.episodes) == (
+            (P[0],),
+            "decisive",
+            0.55,
+            448,
+        )
+        assert last.label == f"{P[0]}, first to 3"
+        assert plan(config, []) == plan(plain, [])
+
+        def run(rate: float) -> tuple[GateResult, ScriptedPlayer]:
+            player = ScriptedPlayer(
+                {**_combined_rates(P), ("first to 3", P[0]): (rate, 0.0)}
+            )
+            return _run(player, config=config), player
+
+        passed, player = run(0.7)
+        assert passed.passed
+        report = passed.to_dict()["cells"][-1]
+        assert (report["name"], report["kill_target"], report["max_episode_steps"]) == (
+            "kill target",
+            3,
+            1_500,
+        )
+        assert (report["episodes"], report["value"]) == (
+            448,
+            pytest.approx(0.7, abs=0.01),
+        )
+        assert not any("kill_target" in c for c in passed.to_dict()["cells"][:-1])
+        # The last cell's rooms, one call per map
+        dealt = [
+            s for _, rooms, _ in player.calls[-len(MAPS) :] for r in rooms for s in r
+        ]
+        assert len(dealt) == 448
+        assert {s.sudden_death for s in dealt} == {False}
+        assert {s.item_drops for s in dealt} == {True, False}
+        others = [
+            s for _, rooms, _ in player.calls[: -len(MAPS)] for r in rooms for s in r
+        ]
+        assert {s.sudden_death for s in others} == {True, False}
+
+        failed, _ = run(0.5)
+        assert not failed.passed
+        assert failed.cells[-1].cell == last
+        assert failed.not_run == []
+
+    def test_kill_target_rooms_respawn(self) -> None:
+        """The cell's rooms play to its kills, at its own step limit."""
+        envs: list[FakeScenarioEnv] = []
+
+        def env_factory(**kwargs: Any) -> FakeScenarioEnv:
+            envs.append(FakeScenarioEnv(**kwargs))
+            return envs[-1]
+
+        target = GateKillTarget(kills=4, max_episode_steps=900)
+        player = EnvCellPlayer(
+            CountingPolicy(), 1, _stationary, GateConfig(), "http://fake", env_factory
+        )
+        rooms = deal_rooms("default", [Scenario("default", False, False)], 2, 1, 0)
+        player((P[0],), rooms, 0, kill_target=target)
+        player((P[0],), rooms, 0)
+
+        to_target, one_life = (env.kwargs for env in envs)
+        assert to_target["termination_config"] == TerminationConfig.kill_target(4, 900)
+        assert to_target["max_episode_steps"] == 900
+        assert one_life["termination_config"] == TerminationConfig.one_life(750)
+
 
 class TestDealing:
     def test_split_episodes(self) -> None:
@@ -632,13 +727,6 @@ class FakeScenarioEnv(VecEnv):
         self, wrapper_class: type, indices: VecEnvIndices = None
     ) -> list[bool]:
         return [False] * self.num_envs
-
-
-COMBINATIONS: dict[str, Any] = {
-    "generations": 3,
-    "targets": [[0.55, 0.56, 0.58], [0.38, 0.39, 0.40], [0.28, 0.29, 0.30]],
-    "episodes": 224,
-}
 
 
 def _combined_rates(previous: Sequence[str]) -> dict[tuple[str, ...], Any]:

@@ -40,7 +40,6 @@ from bot.training.balance import (
     select_models,
 )
 from bot.training.champion_gate import (
-    ITSELF,
     CellResult,
     ChampionGate,
     EnvCellPlayer,
@@ -77,7 +76,6 @@ from bot.training.registry import (
 )
 from bot.training.registry.model_metadata import (
     Difficulty,
-    evaluation_label,
     seats_label,
 )
 
@@ -674,7 +672,7 @@ def _gate_table(results: list[CellResult], not_run: list[GateCell]) -> Table:
         cell = result.cell
         table.add_row(
             cell.name,
-            evaluation_label(cell.opponents, ITSELF if cell.team else None),
+            cell.label,
             str(result.episodes),
             str(result.wins),
             str(result.losses),
@@ -687,7 +685,7 @@ def _gate_table(results: list[CellResult], not_run: list[GateCell]) -> Table:
     for cell in not_run:
         table.add_row(
             cell.name,
-            evaluation_label(cell.opponents, ITSELF if cell.team else None),
+            cell.label,
             "" if cell.episodes is None else str(cell.episodes),
             "",
             "",
@@ -742,10 +740,12 @@ def gate_model(
 
     Plays the rule-based cell, then against the previous champions (newest
     first) the previous, older, crowd and mixed crowd cells, then judges the main
-    cell's episodes per map and per switch. Each cell compares the 95% Wilson
-    lower bound of its rate with its threshold; the gate stops at the first cell
-    that fails. Prints every cell, and the cells not run. Records nothing in the
-    registry.
+    cell's episodes per map and per switch. With combinations in the config, every
+    combination of the newest champions replaces these, and with kill_target a
+    match with respawns against the newest champion comes last. Each cell compares
+    the 95% Wilson lower bound of its rate with its threshold; the gate stops at the
+    first cell that fails. Prints every cell, and the cells not run. Records nothing
+    in the registry.
 
     Exits 0 when the gate passes, 1 when it fails and 2 on an error.
 
@@ -1117,6 +1117,15 @@ def hiding_test_command(
             "server's 10)",
         ),
     ] = None,
+    kill_target: Annotated[
+        int | None,
+        typer.Option(
+            "--kill-target",
+            min=1,
+            help="Play kill-target matches: players respawn and the first to this "
+            "many kills wins, without sudden death (default: one life)",
+        ),
+    ] = None,
     registry_path: Annotated[
         str,
         typer.Option("--registry", "-r", help="Path to model registry"),
@@ -1137,10 +1146,10 @@ def hiding_test_command(
     """Show which inputs a model uses: play it against itself with one input group
     of its observation hidden at a time.
 
-    Plays one-life 1v1 matches on every map and scenario against an unmodified copy
-    of the model. Per input group, prints the decisive win rate with its 95% Wilson
-    interval, its difference from the row that hides nothing with Newcombe's 95%
-    interval, and how much the mechanics came up. A group whose difference lies
+    Plays 1v1 matches, of one life or to a kill target, on every map and scenario
+    against an unmodified copy of the model. Per input group, prints the decisive win
+    rate with its 95% Wilson interval, its difference from the row that hides nothing
+    with Newcombe's 95% interval, and how much the mechanics came up. A group whose difference lies
     below 0 is one the model uses; one whose interval holds 0 may still be used.
     Records nothing in the registry.
 
@@ -1151,11 +1160,16 @@ def hiding_test_command(
     if episodes < 1:
         # Checked here because typer's own message leaves out the value.
         raise _hiding_test_error(f"--episodes must be at least 1, got {episodes}")
-    config = HidingTestConfig(
-        episodes=episodes,
-        num_envs=num_envs,
-        seed=seed,
-        item_drop_interval_sec=item_drop_interval_sec,
+    settings: dict[str, Any] = {
+        "episodes": episodes,
+        "num_envs": num_envs,
+        "seed": seed,
+        "item_drop_interval_sec": item_drop_interval_sec,
+    }
+    config = (
+        HidingTestConfig(**settings)
+        if kill_target is None
+        else HidingTestConfig.first_to(kill_target, **settings)
     )
     try:
         groups = select_groups(group or [])
@@ -1211,7 +1225,9 @@ def _print_hiding_test_header(test: HidingTest, groups: list[str]) -> None:
         f"{TICK_MS * config.ticks_per_step * steps} ms "
         f"({steps} x {config.ticks_per_step} ticks)"
     )
-    console.print(f"[bold]Matches:[/bold] {config.episodes} per group")
+    console.print(
+        f"[bold]Matches:[/bold] {config.episodes} per group, {config.match_format}"
+    )
     console.print(f"[bold]Seed:[/bold] {config.seed}")
     console.print(
         f"[bold]Item drop interval:[/bold] "

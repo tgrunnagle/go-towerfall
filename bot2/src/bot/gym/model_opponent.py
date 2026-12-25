@@ -31,7 +31,12 @@ import numpy as np
 
 from bot.bots.base_bot import BotAction
 from bot.bots.neural_net_bot import ControlsModel
-from bot.controls import Controls, controls_in_effect, map_controls
+from bot.controls import (
+    Controls,
+    controls_after_death,
+    controls_in_effect,
+    map_controls,
+)
 from bot.gym.opponents import STATIONARY, RuleBasedOpponent
 from bot.models import TICK_MS, GameState
 from bot.observation.egocentric import EgocentricObservationBuilder
@@ -172,6 +177,17 @@ class ModelOpponent:
             previous = self._episodes.get(i)
             number = 0 if previous is None else previous.number + 1
             self._episodes[i] = _Episode(number, self._choose_model(i, number))
+
+    def on_deaths(self, env_indices: Sequence[int]) -> None:
+        """Count jump, dive and dash as released for the players that died, so a
+        model that still holds them at its next decision presses them again.
+
+        The rule-based bot needs no telling: it lets go of each jump and dash on the
+        next step, and presses a move key again when it is not moving.
+        """
+        for i in env_indices:
+            episode = self._episodes[i]
+            episode.in_effect = controls_after_death(episode.in_effect)
 
     def model_id(self, env_index: int) -> str | None:
         """The model playing an env's current episode (None: the rule-based bot;

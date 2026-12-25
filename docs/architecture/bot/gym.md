@@ -1,16 +1,14 @@
-# Gym environment, reward and termination
+# Gym environment and reward
 
-> **Covers**: The stepped vector environment, scenarios, the reward function, termination and
-> outcomes.
+> **Covers**: The stepped vector environment, scenarios and the reward function.
 >
 > **Code**: [`bot2/src/bot/gym/stepped_env.py`](../../../bot2/src/bot/gym/stepped_env.py),
 > [`bot2/src/bot/gym/opponents.py`](../../../bot2/src/bot/gym/opponents.py),
 > [`bot2/src/bot/models/scenarios.py`](../../../bot2/src/bot/models/scenarios.py),
 > [`bot2/src/bot/models/room_settings.py`](../../../bot2/src/bot/models/room_settings.py),
-> [`bot2/src/bot/gym/reward.py`](../../../bot2/src/bot/gym/reward.py),
-> [`bot2/src/bot/gym/termination.py`](../../../bot2/src/bot/gym/termination.py)
+> [`bot2/src/bot/gym/reward.py`](../../../bot2/src/bot/gym/reward.py)
 >
-> **Related**: [Training orchestration, self-play and opponents](training.md), [Actions, data models
+> **Related**: [Termination, match formats and outcomes](termination.md), [Training orchestration, self-play and opponents](training.md), [Actions, data models
 > and observation](actions-and-observation.md), [Training step API and training
 > mode](../backend/training-step.md)
 
@@ -104,7 +102,7 @@ thousand steps per room. Only a lineup spec takes `scenarios`; the CLI orchestra
 settings.
 
 Instead of a deck, `room_scenarios` gives each room a list of scenarios up front, as the [champion
-gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) deals them: room i plays
+gate](champion-gate.md#champion-gate-trainingchampion_gatepy) deals them: room i plays
 `room_scenarios[i]`, one episode per scenario in order, and keeps its last scenario after the list
 ends. A room is closed and created again, as for a new card, only when its next episode's scenario
 differs from its current one. `scenarios`, if given with it, supplies the item and lava settings; no
@@ -159,7 +157,8 @@ is what a run's models record as `decision_ticks`.
 
 **Free-for-all.** `extra_opponents` adds an opponent player per entry, each played by an opponent of
 its own. Such a room is created with `disableRespawn`, so the dead stay dead as in a round of a
-match (a server whose response does not confirm it raises a `SteppedEnvError`), and by default it
+match (a server whose response does not confirm it raises a `SteppedEnvError`), unless its episodes
+are [kill-target matches](termination.md#termination-gymterminationpy), and by default it
 uses `TerminationConfig.last_one_standing()`; a `last_standing` config for another number of
 opponents is refused. Which of the players the agent is, is drawn for each episode: players are
 placed in the order they joined, and on a map with fewer spawn locations than players (the default
@@ -177,7 +176,7 @@ episode draws the agent uniformly among the four join positions, seeded as above
 other player of its team and its opponents those of the other team, so neither team nor any seat has
 an easier spawn. `opponent_ids` hold only the other team, and the teammate gets its own view and
 events as an opponent does, so its frozen policy sees `teammate` 1 for the agent. By default a team
-room uses `TerminationConfig.last_one_standing(2)` (see [Termination](#termination-gymterminationpy)). A server
+room uses `TerminationConfig.last_one_standing(2)` (see [Termination](termination.md#termination-gymterminationpy)). A server
 that predates stepped teams answers the create with 400 `teams requires roundsToWin`; the env stops
 with the `SteppedEnvError` of a refused room setting, quoting it and adding that the server may
 predate stepped teams. A reset result that does not give every player the team the env joined it to
@@ -192,12 +191,12 @@ holds its return (`r`, the sum of its rewards), length in server steps (`l`), th
 wall seconds since the env was created (`t`, as SB3's `Monitor` reports), kills, deaths, outcome
 (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, `other`, or `None` for a draw or a
 free-for-all won without a kill), whether it was a `trade` (see
-[Termination](#termination-gymterminationpy)), the agent's `catches`, `shots`, `dashes`,
+[Termination](termination.md#termination-gymterminationpy)), the agent's `catches`, `shots`, `dashes`,
 `arrow_pickups` and `item_pickups`, and its `scenario`: the map (`map`) and the five switches
 (`item_drops`, `sudden_death`, `jump_pads`, `spikes`, `crumbling_platforms`, each true or false) it
 was played with, those of the run's room settings when the rooms draw no scenarios.
 `infos[i]["termination_reason"]` names the rule that ended it (see
-[Termination](#termination-gymterminationpy)). The opponent is reset for the ended envs.
+[Termination](termination.md#termination-gymterminationpy)). The opponent is reset for the ended envs.
 
 **Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is
 sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a
@@ -225,8 +224,8 @@ writes and sends them together.
 **Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None
 (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value
 below 1.0 trains a bot that wins more by arrow and less by landing on the opponent. `win_reward`
-(0.0), which the environment adds when the agent wins the episode, is for free-for-alls and team
-rooms, where a kill is not yet a win. `teammate_kill_reward` (0.0), which the environment adds for
+(0.0), which the environment adds when the agent wins the episode, is for free-for-alls, team rooms
+and kill-target matches, where a kill is not yet a win. `teammate_kill_reward` (0.0), which the environment adds for
 each kill of the agent's teammate in a team room, by arrow or stomp, is not the agent's kill: it
 earns no `kill_reward` and is not in the episode's `kills`.
 
@@ -237,71 +236,3 @@ earns no `kill_reward` and is not in the episode's `kills`.
 arrow up does not pay. The window slides over the rewarded pickups and starts empty with each
 episode; a pickup past the limit is still counted in the episode's info. A limit below 1 or a window
 not above 0 is refused. A training config, and each reward of a lineup spec, sets the four.
-
-### Termination (`gym/termination.py`)
-
-| Reference | Description |
-|-----------|-------------|
-| [termination.py](../../../bot2/src/bot/gym/termination.py) | `TerminationConfig` - Episode end conditions; `one_life()` preset |
-| [termination.py](../../../bot2/src/bot/gym/termination.py) | `TerminationTracker` - Track and check conditions |
-| [termination.py](../../../bot2/src/bot/gym/termination.py) | `episode_outcome()` - Win, loss or draw from an episode's kills and deaths |
-
-**Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True; `max_opponent_deaths`,
-`target_kills` and `target_score_diff` (|kills - deaths|) are off. A termination condition met on the
-step that also reaches `max_timesteps` terminates the episode rather than truncating it. The
-termination reason is `max_deaths`, `opponent_deaths`, `target_kills`, `score_diff`, `game_over` or
-`max_timesteps`. Without a `termination_config`, a 1v1 `SteppedVecEnv` ends an episode at 5 agent
-deaths or `max_episode_steps`; every training and evaluation caller passes `one_life` instead. The
-stepped env never reports a game-over signal, so `use_game_over_signal` has no effect there.
-
-**One-life episodes.** Training and evaluation use `TerminationConfig.one_life(max_timesteps)`: the
-episode terminates at the first agent death or the first opponent death, and is truncated at the
-step limit: `OrchestratorConfig.max_episode_steps` (750 steps with the defaults) in training, and
-`min(max_episode_steps, max_eval_episode_steps)` in the orchestrator's evaluations
-(`max_eval_episode_steps` defaults to 10,000, so it only matters when set lower).
-`bot model evaluate` uses its `--max-steps` (default 750). The rooms respawn a killed player within
-the tick (`disableRespawnTimer`), and the room is reset for the next episode. Because one step spans
-several ticks, the step that ends an episode can report the opponent killed, respawned and killed
-again; kills past `max_opponent_deaths` (or `target_kills`) and deaths past `max_deaths` happen
-after the episode ended, so they earn no reward and are not counted. A one-life win therefore counts
-one kill.
-
-**Last one standing.** `TerminationConfig.last_one_standing(opponents, max_timesteps)` is for
-free-for-alls: the episode terminates when the agent or every opponent is dead. It is a loss if the
-agent died, also together with the last opponent, a win if every opponent died, whoever killed them,
-and a draw at the step limit. A win without a kill has no cause. A team room is by default last one
-standing over the other team: its opponents are the two players of the other team, so the teammate's
-death ends nothing and is no opponent death, and the agent's death is a loss also while its teammate
-lives. `last_team_standing(2, max_timesteps)`, which the champion gate's 2v2 cells use, sets
-`whole_team`: the episode plays on until both of a team are dead, a loss if they are the agent's, a
-win if the other's, a draw if both teams go out in one step. `whole_team` needs `last_standing`, and
-`SteppedVecEnv` refuses it without a teammate. The teammate's kills count towards the win, and never
-set a cause: only the other team's kills and stomps
-decide what killed the agent, so its death on spikes in the step its teammate kills is `other`.
-
-**Cause and trades.** The server counts stomp kills apart from kills, so `TerminationTracker` knows
-what decided an episode: in a win the agent's last kill, in a loss its last death, each an `arrow`,
-a `stomp` or, for a death, `other`. When one step reports several kills the step's order is unknown,
-and it counts as a stomp if any of them was one. **Cause `other`** is the cause of a death that no
-opponent is credited with, such as spikes, lava or the agent's own bomb: a step in which the agent's
-deaths rise and no opponent's kills do (the environment passes the opponents' new kills as
-`new_opponent_kills`; without them a death is an `arrow` as before). A blast credited to an opponent
-stays an `arrow`. With several opponents, one opponent killing another in the step the agent dies in
-the lava makes that death an `arrow`. The outcome rules do not change: the agent's death is a loss
-whatever its cause, and an opponent death the agent did not cause, as on spikes, is a draw in 1v1. A
-`trade` is an episode in which the agent and the opponent died in the same step. A one-life trade is
-a loss, by whatever killed the agent.
-
-- **Outcome**: how an episode ended for the agent. `win`: the agent killed the opponent, with an
-  arrow or a stomp, or in a free-for-all outlived every opponent. `loss`: the agent died; a step in
-  which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was
-  reached (or, in 1v1, an opponent death the agent did not cause, such as its own arrow, spikes or
-  lava). With several lives, the agent won when
-  it killed more often than it died.
-- **Win rate**: wins divided by completed episodes, draws counted as not won.
-- **Decisive win rate**: wins divided by wins plus losses, draws left out. Used to compare two
-  policies; `bot model evaluate` prints it with its 95% Wilson interval.
-
-With the default reward (+1 per kill, -1 per death, -0.001 per server step, no `win_reward`), a win
-after `n` server steps returns `1 - 0.001 n`, a loss `-1 - 0.001 n`, and a trade (a loss) and a draw
-`-0.001 n`.

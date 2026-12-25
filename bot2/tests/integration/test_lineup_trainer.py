@@ -7,8 +7,12 @@ current spaces.
 """
 
 import logging
+import runpy
+import sys
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
 import yaml
 
@@ -25,6 +29,8 @@ from bot.training.lineups.trainer import LineupTrainer
 from bot.training.registry import ModelRegistry
 from tests.conftest import requires_server
 from tests.unit.registry_models import add_sb3_model
+
+TRAIN_LINEUPS = Path(__file__).resolve().parents[2] / "scripts/train_lineups.py"
 
 ROOMS = 2
 N_STEPS = 40
@@ -84,6 +90,101 @@ class TestLineupTrainer:
         assert result.checkpoint is not None and result.checkpoint.is_file()
         assert trainer.env is not None
         assert not any(process.is_alive() for process in trainer.env.processes)
+
+    @requires_server
+    def test_kill_target_lineups_train(
+        self,
+        server_url: str,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """AC2.1, AC2.2 of #505: `train_lineups.py` trains on a kill-target 1v1, a
+        kill-target free-for-all and a one-life lineup, takes a snapshot and exits 0.
+        Its log labels the formats, a kill-target episode has more than one death, and
+        sudden death is dealt to the one-life rooms only."""
+        registry = tmp_path / "registry"
+        assert add_sb3_model(ModelRegistry(registry), seed=0) == "ppo_gen_000"
+        n_steps = 200
+        rollout = n_steps * ROOMS * 3
+        spec_path = tmp_path / "spec.yaml"
+        spec_path.write_text(
+            yaml.safe_dump(
+                {
+                    "init_model_id": "ppo_gen_000",
+                    "seed": 505,
+                    "rooms_per_worker": ROOMS,
+                    "planned_steps": 75_000_000,
+                    "stop_step": 75_000_000,
+                    "learning_rate": {"start": 3.0e-4},
+                    "entropy": {"start": 0.01, "end": 0.003},
+                    "ppo": {"n_steps": n_steps, "batch_size": 100, "n_epochs": 1},
+                    "snapshot_interval": rollout,
+                    "checkpoint_interval": 10**9,
+                    "eval_episodes": 2,
+                    "scenarios": {"maps": ["default"], "sudden_death": "either"},
+                    # Every episode takes a new card.
+                    "scenario_episodes": 1,
+                    "lava_delay_sec": 5,
+                    "kill_target": {"kills": 3, "max_episode_steps": 400},
+                    "lineups": [
+                        {"seats": [["rule_based"]], "kill_target": True},
+                        {
+                            "seats": [["latest"], ["rule_based"]],
+                            "kill_target": True,
+                        },
+                        [["rule_based"]],
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        # Every finished training episode, by lineup.
+        episodes: dict[int, list[dict[str, Any]]] = {0: [], 1: [], 2: []}
+        on_step = LineupTrainer.on_step
+
+        def recording_on_step(
+            trainer: LineupTrainer, dones: np.ndarray, infos: list[dict[str, Any]]
+        ) -> bool:
+            for i in np.flatnonzero(dones):
+                episodes[int(i) // ROOMS].append(infos[i]["episode"])
+            return on_step(trainer, dones, infos)
+
+        monkeypatch.setattr(LineupTrainer, "on_step", recording_on_step)
+        monkeypatch.setattr(trainer_module, "LOG_INTERVAL_ROLLOUTS", 1)
+        caplog.set_level(logging.INFO, logger=trainer_module.__name__)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                str(TRAIN_LINEUPS),
+                str(spec_path),
+                *("--url", server_url),
+                *("--registry", str(registry)),
+                *("--out", str(tmp_path / "out")),
+                *("--stop-after", str(4 * rollout)),
+                *("--device", "cpu"),
+            ],
+        )
+        with pytest.raises(SystemExit) as exit_info:
+            runpy.run_path(str(TRAIN_LINEUPS), run_name="__main__")
+        assert exit_info.value.code == 0
+
+        # The snapshots after the starting model, at the first three rollouts' ends.
+        assert len(ModelRegistry(registry).list_models()) == 4
+        won = [r.getMessage() for r in caplog.records if "% won," in r.getMessage()]
+        for label in (
+            "first to 3: rule_based",
+            "first to 3: latest + rule_based",
+            "rule_based",
+        ):
+            assert any(m.endswith(f"steps: {label}") for m in won), won
+
+        for lineup in (0, 1):
+            assert max(e["deaths"] for e in episodes[lineup]) > 1, episodes[lineup]
+        assert max(e["deaths"] for e in episodes[2]) == 1
+        dealt = [{e["scenario"]["sudden_death"] for e in episodes[k]} for k in range(3)]
+        assert dealt == [{False}, {False}, {True, False}]
 
     @requires_server
     def test_pipeline_snapshots_record_the_recipe(

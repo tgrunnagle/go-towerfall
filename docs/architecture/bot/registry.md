@@ -109,7 +109,9 @@ length of the list; `opponent_label` shows it as `ppo_gen_001 + ppo_gen_002`. `t
 played the model's teammate in a 2v2 room with teams (a lineup run's evaluation with a teammate, or
 `itself`, a copy of the model, in a champion gate's 2v2 cell, whose wins, losses and draws are the
 whole team's), or is `None` (also in metadata written before it existed); `opponent_label` adds it
-after `with`, as `rule_based x2 with latest`.
+after `with`, as `rule_based x2 with latest`. `kill_target` is the kills a champion gate's
+[kill-target cell](champion-gate.md#champion-gate-trainingchampion_gatepy) was played to, or `None`
+for one-life and last-one-standing matches; the label adds it, as `ppo_gen_000, first to 5`.
 
 `ModelMetadata.decision_ticks` (**decision ticks**) is the model's decision interval in 20 ms ticks:
 a live bot of it decides at most every `20 × decision_ticks` ms (`decision_interval_ms`; see
@@ -132,7 +134,7 @@ and `bot model list` adds a `Champion` column (such as `medium 2`, blank for oth
 registry holds a champion. The [champion
 pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) promotes them
 (`register_copy()`), once the [champion
-gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) has passed them. The
+gate](champion-gate.md#champion-gate-trainingchampion_gatepy) has passed them. The
 [shipped models](bots-and-service.md#bot-service-service) are the exception: three snapshots of one
 run that the pipeline did not promote, each copied with its difficulty and champion 0 as tags, so
 that [balance](balance.md) and `bot model list` treat it as its difficulty's champion.

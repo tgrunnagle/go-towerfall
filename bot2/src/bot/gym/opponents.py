@@ -27,7 +27,7 @@ Usage:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Literal, Protocol, get_args
+from typing import Literal, Protocol, get_args, runtime_checkable
 
 import numpy as np
 
@@ -106,6 +106,21 @@ class Opponent(Protocol):
 
     def reset(self, env_indices: Sequence[int]) -> None:
         """Forget what the opponent knows about the given envs' episodes."""
+        ...
+
+
+@runtime_checkable
+class DeathListener(Protocol):
+    """An opponent that is told when its players die.
+
+    A player that dies and respawns within one server step is alive in every state
+    the opponent is given, but the server has let go of its keys. The environment,
+    which reads the deaths in the player stats, tells an opponent with this method.
+    """
+
+    def on_deaths(self, env_indices: Sequence[int]) -> None:
+        """Note that the opponent's players in the given envs died in the last
+        server step."""
         ...
 
 

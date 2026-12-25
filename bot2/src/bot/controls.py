@@ -37,8 +37,11 @@ what it last sent:
 
 After each step the caller keeps `controls_in_effect(wanted, player)` as the
 next step's previous controls, so a jump, dive or dash held through death is
-pressed again on respawn. The observation is built with `wanted` itself, the
-controls the policy chose, so it can tell a cancel from a release.
+pressed again on respawn. A caller that steps several ticks at once may never see
+the player dead, as it can die and respawn within the step; one told of the death
+applies `controls_after_death` to the controls it keeps. The observation is built
+with `wanted` itself, the controls the policy chose, so it can tell a cancel from a
+release.
 
 Usage:
     from bot.controls import CONTROL_DIMS, Controls, map_controls
@@ -241,12 +244,16 @@ def controls_in_effect(wanted: Controls, player: PlayerState) -> Controls:
     is recorded as released, since nothing is held after it. Shoot and aim
     are mapped against the observed player, and move is pressed every step.
     """
-    in_effect = wanted
-    if player.dead:
-        in_effect = replace(in_effect, jump=False, dive=False, dash=False)
+    in_effect = controls_after_death(wanted) if player.dead else wanted
     if wanted.shoot == Shoot.CANCEL:
         in_effect = replace(in_effect, shoot=Shoot.RELEASE)
     return in_effect
+
+
+def controls_after_death(in_effect: Controls) -> Controls:
+    """The controls the game holds once a player has died: a death lets go of
+    jump, dive and dash, so they are pressed again if still wanted."""
+    return replace(in_effect, jump=False, dive=False, dash=False)
 
 
 def _same_angle(a: float, b: float) -> bool:

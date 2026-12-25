@@ -5,7 +5,7 @@
 >
 > **Code**: [`bot2/`](../../../bot2/)
 >
-> **Related**: [Gym environment, reward and termination](gym.md), [Training orchestration, self-play
+> **Related**: [Gym environment and reward](gym.md), [Training orchestration, self-play
 > and opponents](training.md), [Lineup trainer](lineups.md), [Architecture index](../README.md)
 
 Python-based reinforcement learning framework for training TowerFall bots using PPO (Proximal Policy
@@ -212,7 +212,7 @@ until the lineage ends:
 | GAE lambda | 0.95 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | Clip range (ε) | 0.2 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | Num environments | 4 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
-| Episode termination (training and evaluation) | One life in 1v1 (first death on either side); last one standing in free-for-alls | [termination.py](../../../bot2/src/bot/gym/termination.py) |
+| Episode termination (training and evaluation) | One life in 1v1 (first death on either side); last one standing in free-for-alls; a lineup, a gate cell or a hiding test can play to a [kill target](termination.md#termination-gymterminationpy) | [termination.py](../../../bot2/src/bot/gym/termination.py) |
 | Room settings | The `default` map, no item drops, no sudden death, every hazard on; room i plays `map_types[i % len(map_types)]` | [room_settings.py](../../../bot2/src/bot/models/room_settings.py) |
 | Scenarios | Every map, every switch `either`; a room takes a new card every `scenario_episodes` 20 of its episodes | [scenarios.py](../../../bot2/src/bot/models/scenarios.py) |
 | Self-play snapshot interval | 500,000 env steps | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |

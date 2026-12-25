@@ -25,6 +25,11 @@ win rate of the team, whichever of its players lives. Such a gate has no per-map
 per-switch cell. Champion 0,
 with nothing to combine, keeps the cells above.
 
+With `kill_target` in its config, a gate for a model with previous champions, of
+either kind, ends with one more cell: a **kill-target cell**, 1v1 against P[0] in
+which players respawn and the first to a number of kills wins, decisive win rate. Its
+scenarios are the gate's with sudden death off.
+
 The **main cell** is the previous cell, or the rule-based cell for champion 0. A
 hazard switch counts only the main cell's episodes on maps that have that hazard.
 
@@ -64,7 +69,11 @@ from stable_baselines3.common.vec_env import VecEnv
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.opponents import Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv, derive_seed
-from bot.gym.termination import TerminationConfig
+from bot.gym.termination import (
+    DEFAULT_KILL_TARGET,
+    KILL_TARGET_MAX_EPISODE_STEPS,
+    TerminationConfig,
+)
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP
 from bot.models.scenarios import (
     HAZARD_CELLS,
@@ -91,6 +100,7 @@ from bot.training.policy_rollout import (
     wilson_interval,
 )
 from bot.training.registry import ModelRegistry
+from bot.training.registry.model_metadata import evaluation_label
 
 MAX_PREVIOUS = 3
 """The most previous champions a gate plays."""
@@ -227,6 +237,26 @@ class GateCombinations(BaseModel):
         return cells
 
 
+class GateKillTarget(BaseModel):
+    """The kill-target cell: 1v1 against the newest previous champion, in which
+    players respawn and the first to a number of kills wins.
+
+    Attributes:
+        kills: Kills that win a match
+        threshold: The least 95% Wilson lower bound of the decisive win rate
+        episodes: Matches the cell plays
+        max_episode_steps: Server steps before a match is cut off, and the player
+            with the most kills wins
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kills: int = Field(DEFAULT_KILL_TARGET, ge=1)
+    threshold: Target = 0.55
+    episodes: int = Field(448, ge=1)
+    max_episode_steps: int = Field(KILL_TARGET_MAX_EPISODE_STEPS, ge=1)
+
+
 class GateConfig(BaseModel):
     """A champion gate's thresholds, episodes and rooms, as its YAML file gives them.
 
@@ -236,6 +266,8 @@ class GateConfig(BaseModel):
         combinations: Play every combination of the last generations in place of the
             cells against previous champions and the per-map and per-switch cells;
             None for those cells
+        kill_target: Play one more cell, last: a kill-target 1v1 against the newest
+            previous champion, if there is one; None for no such cell
         scenarios: The maps and switches the cells play (`ScenarioSpec`)
         num_envs: Rooms each map's eval env plays at once (at most its episodes)
         max_episode_steps: Server steps before an episode is a draw
@@ -249,6 +281,7 @@ class GateConfig(BaseModel):
     thresholds: GateThresholds = Field(default_factory=GateThresholds)
     episodes: GateEpisodes = Field(default_factory=GateEpisodes)
     combinations: GateCombinations | None = None
+    kill_target: GateKillTarget | None = None
     scenarios: ScenarioSpec = Field(default_factory=ScenarioSpec)
     num_envs: int = Field(16, ge=1)
     max_episode_steps: int = Field(750, ge=1)
@@ -291,6 +324,7 @@ class GateCell:
         side: Whether a per-switch cell counts the switch on or off
         team: Whether it is 2v2, the gated model with a copy of itself against the
             opponents
+        kill_target: The kills and step limit of a kill-target cell, else None
     """
 
     name: str
@@ -302,12 +336,36 @@ class GateCell:
     switch: str | None = None
     side: bool | None = None
     team: bool = False
+    kill_target: GateKillTarget | None = None
+
+    @property
+    def label(self) -> str:
+        """Who it plays, for display."""
+        return evaluation_label(self.opponents, self.teammate, self.kills)
+
+    @property
+    def kills(self) -> int | None:
+        """The kills that win a match of a kill-target cell, else None."""
+        return None if self.kill_target is None else self.kill_target.kills
+
+    @property
+    def teammate(self) -> str | None:
+        """The teammate its evaluation records, in 2v2."""
+        return ITSELF if self.team else None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "opponents": list(self.opponents),
             **({"team": True} if self.team else {}),
+            **(
+                {}
+                if self.kill_target is None
+                else {
+                    "kill_target": self.kill_target.kills,
+                    "max_episode_steps": self.kill_target.max_episode_steps,
+                }
+            ),
             "rate": self.rate_kind,
             "threshold": self.threshold,
             "episodes": self.episodes,
@@ -387,7 +445,8 @@ class CellPlayer(Protocol):
 
     Each room plays its scenarios, one episode each; the result holds those
     episodes, with each one's scenario. With team, the rooms are 2v2: the gated
-    model and a copy of itself against the two opponents.
+    model and a copy of itself against the two opponents. With kill_target they are
+    kill-target matches, whose scenarios have no sudden death.
     """
 
     def __call__(
@@ -396,6 +455,7 @@ class CellPlayer(Protocol):
         rooms: list[list[Scenario]],
         seed: int,
         team: bool = False,
+        kill_target: GateKillTarget | None = None,
     ) -> PolicyEvaluation: ...
 
 
@@ -560,6 +620,9 @@ class ChampionGate:
         """
         self.config = config
         self.scenarios = build_scenarios(config.scenarios, layouts)
+        self._kill_target_scenarios = build_scenarios(
+            config.scenarios.without_sudden_death(), layouts
+        )
         self.hazard_maps: dict[str, set[str]] = {
             feature: {
                 m for m in self.scenarios if any(cell in row for row in layouts[m])
@@ -575,6 +638,23 @@ class ChampionGate:
 
     def plan(self, previous: Sequence[str]) -> list[GateCell]:
         """Every cell of a gate with these previous champions, in order."""
+        cells = self._last_standing_cells(previous)
+        target = self.config.kill_target
+        if previous and target is not None:
+            cells.append(
+                GateCell(
+                    "kill target",
+                    (previous[0],),
+                    "decisive",
+                    target.threshold,
+                    target.episodes,
+                    kill_target=target,
+                )
+            )
+        return cells
+
+    def _last_standing_cells(self, previous: Sequence[str]) -> list[GateCell]:
+        """The cells of one life, last one standing and 2v2, in order."""
         thresholds, episodes = self.config.thresholds, self.config.episodes
         rule_based = GateCell(
             "rule-based",
@@ -680,8 +760,14 @@ class ChampionGate:
     def _play_cell(self, index: int, cell: GateCell, episodes: int) -> PolicyEvaluation:
         """Play an opponent cell's episodes, each map in turn."""
         return play_over_maps(
-            lambda rooms, seed: self._play(cell.opponents, rooms, seed, team=cell.team),
-            self.scenarios,
+            lambda rooms, seed: self._play(
+                cell.opponents,
+                rooms,
+                seed,
+                team=cell.team,
+                kill_target=cell.kill_target,
+            ),
+            self.scenarios if cell.kill_target is None else self._kill_target_scenarios,
             episodes,
             self.config.num_envs,
             self.config.seed,
@@ -823,10 +909,13 @@ class EnvCellPlayer:
         rooms: list[list[Scenario]],
         seed: int,
         team: bool = False,
+        kill_target: GateKillTarget | None = None,
     ) -> PolicyEvaluation:
         players = [self._opponent(name, seed + i) for i, name in enumerate(opponents)]
-        max_steps = self._config.max_episode_steps
-        if team:
+        max_steps = (kill_target or self._config).max_episode_steps
+        if kill_target is not None:
+            termination = TerminationConfig.kill_target(kill_target.kills, max_steps)
+        elif team:
             termination = TerminationConfig.last_team_standing(len(players), max_steps)
         elif len(players) == 1:
             termination = TerminationConfig.one_life(max_steps)

@@ -11,8 +11,8 @@
 > [`backend/pkg/server/room_manager.go`](../../../backend/pkg/server/room_manager.go)
 >
 > **Related**: [HTTP API](http-api.md), [Bot players and the Bot Action API](bot-api.md),
-> [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment, reward and
-> termination](../bot/gym.md)
+> [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment and
+> reward](../bot/gym.md), [Termination, match formats and outcomes](../bot/termination.md)
 
 ## Training Step API
 

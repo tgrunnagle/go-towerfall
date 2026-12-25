@@ -236,7 +236,8 @@ free-for-all) or a team lineup, `{teammates: [seat], opponents: [seat, seat]}`: 
 learner and its teammate against two opponents. Team lineups reward with `team_reward`,
 whose `teammate_kill_reward` (0.25 unless set) pays the learner for each of its
 teammate's kills, and an extra evaluation's `teammate` (with `num_opponents: 2`) plays
-its rooms 2v2, recorded as, for example, `rule_based x2 with latest`. Like self-play, it registers a snapshot, evaluated against
+its rooms 2v2, recorded as, for example, `rule_based x2 with latest`. A lineup written as
+`{seats: [seat, ...], kill_target: true}` plays to a kill target (see below). Like self-play, it registers a snapshot, evaluated against
 `rule_based`, its latest model and the spec's extra evaluations, at each multiple of the
 snapshot interval, and draws `latest` and `pool` seats from them. The game server needs
 `TRAINING_STEP_API_ENABLED=true`, which `task compose` sets; its port is the backend's.
@@ -268,6 +269,26 @@ names a model the registry does not hold, one whose network does not fit the sta
 model, or one whose interval is not a multiple of 4 ticks, is refused with the field
 named. `--init-model-id` starts from another registry model, such as a
 snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
+
+Episodes are one-life in a 1v1 lineup, and the last one standing wins a free-for-all or a
+2v2. In a **kill-target lineup** players respawn instead, and the first to a number of kills
+wins, or the leader at the step limit, so matches last long enough for items to matter. Mark
+the lineup, and set the block, whose defaults are these:
+
+```yaml
+kill_target:
+  kills: 5
+  max_episode_steps: 1500   # 120 s
+  reward: {kill_reward: 1.0, death_penalty: -1.0, win_reward: 1.0, timestep_penalty: -0.001}
+lineups:
+  - {seats: [[latest]], kill_target: true}           # 1v1, first to 5
+  - {seats: [[pool], [rule_based]], kill_target: true}  # free-for-all, first to 5
+  - [[rule_based]]                                   # one life
+```
+
+Its rooms have no sudden death: a scenario's `sudden_death: either` is off for them, and `on`
+is refused, and so is a 2v2 lineup with `kill_target`. The log names such a lineup
+`first to 5: latest`.
 
 A spec can start from a new network instead of a registry model: leave out
 `init_model_id` and give the network. The run then starts at step 0, with the PPO
@@ -408,7 +429,7 @@ seed: 0
 A full gate of champion 3 or later is about 4,700 episodes. Lower the episode counts for a
 quick look: the hazard switch cells, which count only the main cell's episodes on maps
 with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
-added, so raise the counts with them. See `docs/architecture/bot/evaluation-and-champions.md`, Evaluation, for every rule.
+added, so raise the counts with them. See `docs/architecture/bot/champion-gate.md` for every rule.
 
 With a `combinations` block, a model with previous champions is gated on every
 **combination** of 1 to n opponents (repeats included) from the last m of them, in place
@@ -433,6 +454,19 @@ those generations. The team wins when both opponents are dead and one of its own
 Such a gate has no per-map or hazard switch cell. The block above is 5,600 episodes (224,
 then 448 for each of 12 combinations); three opponents from three generations with 2v2 is
 about 11,400.
+
+With a `kill_target` block, a model with previous champions plays one more cell, last: 1v1
+against the newest of them in **kill-target matches**, in which players respawn and the first
+to a number of kills wins. Its scenarios are the gate's without sudden death. Left out (the
+default), there is no such cell:
+
+```yaml
+kill_target:
+  kills: 5
+  threshold: 0.55          # decisive win rate, 0.50 is even
+  episodes: 448
+  max_episode_steps: 1500  # 120 s; then the player with more kills wins
+```
 
 A lineup spec's `gate` runs it at each snapshot, and the champion pipeline below promotes
 the snapshots that pass.
@@ -475,7 +509,10 @@ the recipe version (see below), the difficulties with their decision steps, opti
 champions per lineage, the budget, the scenarios every run and gate draws, the gate's defaults,
 and `challenger`, the lineup spec every run starts from without the fields the pipeline
 sets (its starting model, lineups, seed, gate, decision steps, planned and stop steps,
-scenarios and recipe). Unknown keys and invalid values are refused, naming the field, before
+scenarios and recipe). With a `kill_target` block in `challenger`, a run plays its lineups to
+the kill target, except the previous champions' seat, the free-for-all with the most
+opponents and 2v2; with `combinations` in the gate too, a run after champion 0 has eight
+lineups, which fit in one server with `rooms_per_worker` at most 30. Unknown keys and invalid values are refused, naming the field, before
 any room is created. The output directory holds:
 
 - `champions/`: the champions registry, every difficulty's, and each champion's gate
@@ -614,7 +651,9 @@ together, and other players' `cloaked`), `arrows` and `terrain`. The default is 
 scenario, which shows a difference of about 3.3 points or more; a smaller one, and one in a
 mechanic that hardly came up (the second table), stays invisible. With seven groups about
 one table in three shows a difference by chance, so repeat a surprising row with another
-`--seed`. It is a diagnostic: it records nothing, and no gate reads it. See
+`--seed`. A one-life match often ends before the first item drops, so
+`--kill-target 5` plays matches with respawns to that many kills instead, without sudden
+death. It is a diagnostic: it records nothing, and no gate reads it. See
 `docs/architecture/bot/hiding-test.md` for the groups and every column.
 
 ### Shipping a model

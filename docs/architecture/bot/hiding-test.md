@@ -8,7 +8,8 @@
 > [`bot2/src/bot/observation/input_groups.py`](../../../bot2/src/bot/observation/input_groups.py),
 > [`bot2/src/bot/cli/commands/model.py`](../../../bot2/src/bot/cli/commands/model.py)
 >
-> **Related**: [Evaluation, champion gate and champion pipeline](evaluation-and-champions.md),
+> **Related**: [Champion gate](champion-gate.md), [Evaluation and champion
+> pipeline](evaluation-and-champions.md), [Termination, match formats and outcomes](termination.md),
 > [Actions, data models and observation](actions-and-observation.md), [CLI, configuration and
 > dashboard](cli-and-config.md)
 
@@ -45,7 +46,7 @@ new one has to be placed.
 
 **How it plays.** Each group plays `--episodes` one-life 1v1 matches, split evenly over every map with
 every [switch](gym.md#stepped-vector-environment-gymstepped_envpy) `either` and dealt as a [champion
-gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) cell's are, in at most
+gate](champion-gate.md#champion-gate-trainingchampion_gatepy) cell's are, in at most
 `--num-envs` rooms at once, with 4 ticks per step and a limit of 750 steps. The model and its copy
 decide at the `decision_ticks` its metadata records, which must be a multiple of 4, and sample their
 actions. `BlindedPolicy` wraps the model's policy and hides the group on a copy of the observation.
@@ -53,9 +54,15 @@ Each group's rooms, scenarios and sampled actions are seeded from `--seed` and t
 the table above, so the same seed, model and settings report the same numbers, and a group's row is
 the same whichever others are played.
 
-`bot model hiding-test <id> [--group <g>]... [--episodes <n>] [--num-envs <n>] [--seed <s>] [--item-drop-interval-sec <s>] [--registry <r>] [--server <url>] [--report <file>]`
+**Kill-target matches.** `--kill-target <kills>` plays [kill-target
+matches](termination.md#termination-gymterminationpy) in place of one life: players respawn, the first
+to that many kills wins, the limit is 1,500 steps, and the scenarios have no sudden death, so
+`lava_active` and `lava_rel_y` are always 0. A one-life match often ends before the first item drops;
+these last long enough to show a use of items.
+
+`bot model hiding-test <id> [--group <g>]... [--episodes <n>] [--num-envs <n>] [--seed <s>] [--item-drop-interval-sec <s>] [--kill-target <kills>] [--registry <r>] [--server <url>] [--report <file>]`
 runs it. `--group` repeats and defaults to every group; `--episodes` defaults to 1,792 per group,
-`--num-envs` to 48, `--seed` to 0 and `--item-drop-interval-sec` (1 to 60) to the server's 10;
+`--num-envs` to 48, `--seed` to 0 and `--item-drop-interval-sec` (1 to 60) to the server's 10; without `--kill-target` (at least 1) matches are one-life;
 `--registry` and `--server` are as for `bot model gate`. An unknown group, a model that is not in the
 registry or does not fit the step, or a number out of range is refused before any room is created. It
 prints each group's outcomes as they end, then the two tables. It exits 0 when it has played every group, 1
@@ -64,7 +71,8 @@ on an error, `--episodes` below 1 included, and 2 on another option out of range
 **The tables**, one of win rates and one of how much the mechanics came up, have a row per group,
 `nothing` first, and fit in 80 columns. `--report` writes the same as JSON: `model_id`,
 `seed`, `settings` (`episodes`, `num_envs`, `item_drop_interval_sec`, null for the server's,
-`ticks_per_step`, `max_episode_steps` and `maps`) and `groups`, each with its `group`, `wins`,
+`ticks_per_step`, `max_episode_steps` and `maps`, and with a kill target `kill_target` and
+`match_format`, such as `first to 5`) and `groups`, each with its `group`, `wins`,
 `losses` and `draws` and the fields below:
 
 | Column | Field | Meaning |
@@ -84,7 +92,7 @@ interval is wide.
 **Reading a result:**
 
 - Compare a group with the `nothing` row, never with 50%: [a trade is the agent's
-  loss](gym.md#termination-gymterminationpy) and an opponent's uncredited death a draw, so a model
+  loss](termination.md#termination-gymterminationpy) and an opponent's uncredited death a draw, so a model
   does not win exactly half of its matches against itself.
 - A difference interval wholly below 0 says that the model uses the group.
 - No difference does not prove no use. At 1,792 matches a difference under about 3.3 points is
