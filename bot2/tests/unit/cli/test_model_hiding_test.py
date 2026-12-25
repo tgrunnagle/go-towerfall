@@ -136,6 +136,35 @@ class TestHidingTestCommand:
             ("hazards", 4),
         ]
 
+    def test_kill_target_matches(
+        self, registry: ModelRegistry, server: FakeTrainingServer, tmp_path: Path
+    ) -> None:
+        """--kill-target plays matches with respawns to that many kills, at their own
+        step limit and without sudden death; the header and the report name it."""
+        report = tmp_path / "hiding.json"
+        # Two kills in every match's first step
+        for room in range(100):
+            server.kill_opponent(room)
+            server.kill_opponent(room)
+
+        result = _run(
+            registry,
+            "ppo_gen_000",
+            *("--group", "hazards", "--episodes", "4", "--kill-target", "2"),
+            *("--report", str(report)),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "4 per group, first to 2" in result.output
+        created = [b for path, b in server.requests if path == "/api/createGame"]
+        assert created
+        assert not any(b.get("suddenDeath") for b in created)
+        written = json.loads(report.read_text())
+        assert written["settings"]["match_format"] == "first to 2"
+        assert written["settings"]["kill_target"] == 2
+        assert written["settings"]["max_episode_steps"] == 1_500
+        assert [g["wins"] for g in written["groups"]] == [4, 4]
+
     def test_a_run_that_fails_exits_1(
         self, registry: ModelRegistry, server: FakeTrainingServer, tmp_path: Path
     ) -> None:

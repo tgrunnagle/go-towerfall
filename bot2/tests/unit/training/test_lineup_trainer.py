@@ -479,6 +479,37 @@ class TestLineupTrainer:
             ("ppo_gen_000", 2, "itself", GATE_EPISODES),
         ]
 
+    def test_kill_target_gate_evaluation(self, tmp_path: Path) -> None:
+        """AC3.1 of #505: the snapshot records the kill-target cell apart from the
+        one-life cell against the same champion, each with its own episodes."""
+        gate = {
+            "config": small_gate(
+                combinations={
+                    "generations": 1,
+                    "targets": [[0.5]],
+                    "episodes": GATE_EPISODES,
+                },
+                kill_target={"kills": 3, "threshold": 0.3, "episodes": 6},
+            ),
+            "previous": ["ppo_gen_000"],
+        }
+        result = make_trainer(
+            tmp_path,
+            spec=write_spec(tmp_path / "spec.yaml", gate=gate),
+            gate_player_factory=ScriptedGates([True]),
+            gate_layouts=gate_layouts,
+        ).run()
+
+        assert result.passed is not None
+        assert [
+            (e.opponent_label, e.kill_target, e.episodes, e.wins)
+            for e in result.passed.evaluations
+        ] == [
+            ("rule_based", None, GATE_EPISODES, GATE_EPISODES),
+            ("ppo_gen_000", None, GATE_EPISODES, GATE_EPISODES),
+            ("ppo_gen_000, first to 3", 3, 6, 6),
+        ]
+
     def test_gate_cut_short_is_retaken(self, tmp_path: Path) -> None:
         """AC1.4: a run stopped during a snapshot's gate registers nothing; on
         resume it takes that snapshot and gates it before the next rollout."""

@@ -61,12 +61,13 @@ from bot.models.scenarios import (
     ScenarioSettings,
 )
 from bot.training.champion_gate import (
-    ITSELF,
     CellPlayer,
     CellResult,
     ChampionGate,
     EnvCellPlayer,
+    GateCell,
     GateConfig,
+    GateKillTarget,
     GateResult,
     server_layouts,
 )
@@ -239,6 +240,10 @@ def is_committed_registry(path: str | Path) -> bool:
         return os.path.normcase(str(p.expanduser().resolve()))
 
     return normal(Path(path)) == normal(COMMITTED_REGISTRY_DIR)
+
+
+PlayedKey = tuple[tuple[str, ...], bool, GateKillTarget | None]
+"""An opponent cell of a gate: its opponents, whether it is 2v2, and its kill target."""
 
 
 @dataclass
@@ -872,8 +877,8 @@ class LineupTrainer:
         replace_text(report, json.dumps(result.to_dict(), indent=2) + "\n")
         evaluations = [
             (
-                _cell_evaluation(cell, played[cell.cell.opponents, cell.cell.team]),
-                played[cell.cell.opponents, cell.cell.team],
+                _cell_evaluation(cell, played[_played_key(cell.cell)]),
+                played[_played_key(cell.cell)],
             )
             for cell in result.cells
             if cell.cell.episodes is not None
@@ -898,9 +903,9 @@ class LineupTrainer:
 
     def _run_gate(
         self, model_id: str
-    ) -> tuple[GateResult, dict[tuple[tuple[str, ...], bool], PolicyEvaluation]]:
+    ) -> tuple[GateResult, dict[PlayedKey, PolicyEvaluation]]:
         """Run the spec's gate on the learner, and the episodes each opponent
-        cell played, by its opponents and whether it is 2v2.
+        cell played, by its opponents and format (`_played_key`).
 
         Raises:
             _EndRun: If the stop file appears before a map of a cell, or after a
@@ -917,19 +922,21 @@ class LineupTrainer:
             config,
             state.policies,
         )
-        played: dict[tuple[tuple[str, ...], bool], PolicyEvaluation] = {}
+        played: dict[PlayedKey, PolicyEvaluation] = {}
 
         def play(
             opponents: tuple[str, ...],
             rooms: list[list[Any]],
             seed: int,
             team: bool = False,
+            kill_target: GateKillTarget | None = None,
         ) -> PolicyEvaluation:
             self._check_gate_stop(model_id)
-            evaluation = player(opponents, rooms, seed, team=team)
-            _extend(
-                played.setdefault((opponents, team), PolicyEvaluation()), evaluation
+            evaluation = player(
+                opponents, rooms, seed, team=team, kill_target=kill_target
             )
+            key = (opponents, team, kill_target)
+            _extend(played.setdefault(key, PolicyEvaluation()), evaluation)
             return evaluation
 
         def on_cell(result: CellResult) -> None:
@@ -1107,6 +1114,11 @@ class LineupTrainer:
         return state.registry.get_metadata(model_id)
 
 
+def _played_key(cell: GateCell) -> PlayedKey:
+    """What tells an opponent cell's episodes from those of the others."""
+    return cell.opponents, cell.team, cell.kill_target
+
+
 def _cell_evaluation(
     result: CellResult, played: PolicyEvaluation
 ) -> OpponentEvaluation:
@@ -1116,7 +1128,8 @@ def _cell_evaluation(
     return OpponentEvaluation(
         opponent=opponents[0] if len(set(opponents)) == 1 else ",".join(opponents),
         num_opponents=len(opponents),
-        teammate=ITSELF if result.cell.team else None,
+        teammate=result.cell.teammate,
+        kill_target=result.cell.kills,
         episodes=played.episodes,
         wins=played.wins,
         losses=played.losses,

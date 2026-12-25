@@ -1,7 +1,8 @@
 """The hiding test: which parts of its observation a model uses.
 
-A model plays one-life 1v1 matches against an unmodified copy of itself while one
-**input group** of its own observation is set to 0 (`bot.observation.input_groups`).
+A model plays 1v1 matches, of one life or to a kill target, against an unmodified
+copy of itself while one **input group** of its own observation is set to 0
+(`bot.observation.input_groups`).
 The copy sees everything. A group the model relies on costs it matches, so its
 decisive win rate falls below that of the `nothing` group, which hides nothing. That
 row, not 50%, is the baseline: a trade is the agent's loss, so a model does not win
@@ -26,7 +27,7 @@ from stable_baselines3.common.utils import set_random_seed
 
 from bot.gym.opponents import Opponent
 from bot.gym.stepped_env import DEFAULT_MAX_EPISODE_STEPS, SteppedVecEnv
-from bot.gym.termination import TerminationConfig
+from bot.gym.termination import KILL_TARGET_MAX_EPISODE_STEPS, TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, TICK_MS
 from bot.models.constants import ARROW_ITEM_KINDS
 from bot.models.scenarios import (
@@ -117,7 +118,10 @@ class HidingTestConfig:
         item_drop_interval_sec: Seconds between an item taken and the next one
             (None: the server's 10)
         ticks_per_step: 20 ms ticks per server step
-        max_episode_steps: Server steps before a match is a draw
+        max_episode_steps: Server steps before a match is cut off: a draw, or with a
+            kill target the match of the player with the most kills
+        kill_target: Kills that win a match, in which players respawn and which has
+            no sudden death; None for one life
     """
 
     episodes: int = DEFAULT_EPISODES
@@ -126,15 +130,48 @@ class HidingTestConfig:
     item_drop_interval_sec: int | None = None
     ticks_per_step: int = DEFAULT_TICKS_PER_STEP
     max_episode_steps: int = DEFAULT_MAX_EPISODE_STEPS
+    kill_target: int | None = None
+
+    @classmethod
+    def first_to(cls, kills: int, **settings: Any) -> HidingTestConfig:
+        """A test of kill-target matches, at their own step limit unless the
+        settings give one."""
+        return cls(
+            **{"max_episode_steps": KILL_TARGET_MAX_EPISODE_STEPS, **settings},
+            kill_target=kills,
+        )
+
+    @property
+    def match_format(self) -> str:
+        """The format of its matches, for display and the report."""
+        return (
+            "one life" if self.kill_target is None else f"first to {self.kill_target}"
+        )
+
+    @property
+    def termination_config(self) -> TerminationConfig:
+        """How its matches end."""
+        if self.kill_target is None:
+            return TerminationConfig.one_life(self.max_episode_steps)
+        return TerminationConfig.kill_target(self.kill_target, self.max_episode_steps)
 
     def to_dict(self) -> dict[str, Any]:
-        """The settings as the report holds them, without the seed."""
+        """The settings as the report holds them, without the seed. The format is
+        named only for a kill target, so a one-life report stays as it was."""
         return {
             "episodes": self.episodes,
             "num_envs": self.num_envs,
             "item_drop_interval_sec": self.item_drop_interval_sec,
             "ticks_per_step": self.ticks_per_step,
             "max_episode_steps": self.max_episode_steps,
+            **(
+                {}
+                if self.kill_target is None
+                else {
+                    "match_format": self.match_format,
+                    "kill_target": self.kill_target,
+                }
+            ),
         }
 
 
@@ -340,18 +377,21 @@ class HidingTest:
             ValueError: If there are no maps, or a map has no layout
         """
         self.config = config
-        self.scenarios = build_scenarios(ScenarioSpec(), layouts)
+        spec = ScenarioSpec()
+        if config.kill_target is not None:
+            spec = spec.without_sudden_death()
+        self.scenarios = build_scenarios(spec, layouts)
         self.model = model
         self._options = RoomOptions(
             server_url=server_url,
             ticks_per_step=config.ticks_per_step,
             max_episode_steps=config.max_episode_steps,
-            termination_config=TerminationConfig.one_life(config.max_episode_steps),
+            termination_config=config.termination_config,
             room_name_prefix="Hiding",
             player_name="HidingBot",
             env_factory=env_factory,
             scenario_settings=ScenarioSettings(
-                item_drop_interval_sec=config.item_drop_interval_sec
+                spec=spec, item_drop_interval_sec=config.item_drop_interval_sec
             ),
         )
 
