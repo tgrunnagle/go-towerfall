@@ -123,6 +123,12 @@ CHANGES: dict[str, list[Change]] = {
     ],
     "team_reward": [challenger(team_reward={"teammate_kill_reward": 0.5})],
     "max_episode_steps": [challenger(max_episode_steps=800)],
+    "kill_target": [
+        challenger(kill_target={}),
+        challenger(kill_target={"kills": 3}),
+        challenger(kill_target={"max_episode_steps": 1_000}),
+        challenger(kill_target={"reward": {"win_reward": 0.5}}),
+    ],
     "opponent_sampling": [
         challenger(opponent_sampling={"latest": 0.4, "earlier": 0.4}),
     ],
@@ -220,6 +226,25 @@ class TestRecipe:
         ]
         del settings["network"]
         assert changed_settings(settings, spec) == []
+
+    @pytest.mark.parametrize(
+        ("recorded", "was"), [(True, "null"), (False, "not recorded")]
+    )
+    def test_an_added_block_is_a_change(self, recorded: bool, was: str) -> None:
+        """A kill_target block is one change, also with only its defaults and from a
+        record of before the setting existed; taking it out names its settings."""
+        without = PipelineConfig.model_validate(config_values()).recipe_spec("easy")
+        values = config_values()
+        values["challenger"]["kill_target"] = {}
+        spec = PipelineConfig.model_validate(values).recipe_spec("easy")
+        old = recipe_settings(without)
+        if not recorded:
+            del old["kill_target"]
+
+        [change] = changed_settings(old, spec)
+        assert change.startswith(f'kill_target: {was} -> {{"kills": 5, ')
+        removed = changed_settings(recipe_settings(spec), without)
+        assert "kill_target.kills: 5 -> no such setting" in removed
 
     def test_a_run_from_a_model_has_no_network(self) -> None:
         config = PipelineConfig.model_validate(config_values())

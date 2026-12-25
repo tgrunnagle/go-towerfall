@@ -74,16 +74,30 @@ def changed_settings(old: Mapping[str, Any], spec: LineupSpec) -> list[str]:
 
     A setting the record does not have, as the code did not have it then, is listed
     only if the spec sets it to something other than its default. A record without a
-    `network` (see `recipe_settings`) is not compared by it.
+    `network` (see `recipe_settings`) is not compared by it. A block the spec adds,
+    such as `kill_target`, is one change.
 
     Args:
         old: The recorded settings, as `recipe_settings` gives them
         spec: The spec of the recipe as it is now
     """
-    before = _flatten(old)
-    after = _flatten(recipe_settings(spec))
+    settings = recipe_settings(spec)
+    # Blocks that are None by default, which the record has as null or not at all
+    added = {
+        name: value
+        for name, value in settings.items()
+        if isinstance(value, Mapping)
+        and LineupSpec.model_fields[name].default is None
+        and name != "network"
+        and old.get(name) is None
+    }
+    changes = [
+        f"{name}: {'null' if name in old else 'not recorded'} -> {json.dumps(value)}"
+        for name, value in added.items()
+    ]
+    before = _flatten({k: v for k, v in old.items() if k not in added})
+    after = _flatten({k: v for k, v in settings.items() if k not in added})
     chosen = _flatten(_changed_from_default(spec))
-    changes = []
     for name in sorted(before.keys() | after.keys()):
         if name not in before:
             unrecorded_network = "network" not in old and name.startswith("network.")

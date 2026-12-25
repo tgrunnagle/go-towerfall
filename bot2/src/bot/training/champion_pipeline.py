@@ -351,6 +351,7 @@ class PipelineConfig(BaseModel):
     ) -> dict[str, Any]:
         """`challenger_values` without the recipe."""
         previous = champions[:champion][::-1][:MAX_PREVIOUS]
+        gate = self.gate_config(name)
         values = dict(self.challenger)
         values.update(
             decision_steps=self.difficulty(name).decision_steps,
@@ -358,9 +359,13 @@ class PipelineConfig(BaseModel):
             stop_step=start_steps + self.budget_decisions,
             seed=self.run_seed(name, champion),
             scenarios=self.scenarios.model_dump(mode="json"),
-            lineups=challenger_lineups(previous),
+            lineups=challenger_lineups(
+                previous,
+                kill_target=self.challenger.get("kill_target") is not None,
+                combinations=gate.combinations is not None,
+            ),
             gate={
-                "config": self.gate_config(name).model_dump(mode="json"),
+                "config": gate.model_dump(mode="json"),
                 "previous": previous,
             },
         )
@@ -382,29 +387,58 @@ class PipelineConfig(BaseModel):
         )
 
 
-def challenger_lineups(previous: list[str]) -> list[list[list[str]]]:
-    """A challenger run's lineups, from the lineage's previous champions, newest
-    first (none for champion 0).
+def challenger_lineups(
+    previous: list[str], *, kill_target: bool = False, combinations: bool = False
+) -> list[Any]:
+    """A challenger run's lineups, as the values of its spec file.
 
     Champion 0: a stationary seat, the rule-based bot, the varied rule-based bot,
     and a free-for-all of two varied rule-based bots. Champion k: the run's latest
     snapshot, a seat of the newest three champions, the pool, the varied
     rule-based bot, and a free-for-all of champion k-1 and the pool.
+
+    With a kill target every lineup plays to it except those of a format the gate
+    plays: the previous champions' seat, the free-for-all with the most opponents,
+    and 2v2. A gate with combinations plays free-for-alls of up to three opponents and
+    2v2, so champion k's run then has three more lineups: the rule-based bot, a
+    free-for-all of champion k-1, champion k-2 (k-1 again without one) and the pool,
+    and 2v2 with the run's latest snapshot against champion k-1 and the pool.
+
+    Args:
+        previous: The lineage's previous champions, newest first (none for
+            champion 0)
+        kill_target: Whether the run's spec has a `kill_target` block
+        combinations: Whether the run's gate has `combinations`; without a kill
+            target it changes nothing
     """
+
+    def to_target(*seats: list[str]) -> Any:
+        """A lineup that plays to the kill target, if there is one."""
+        return {"seats": list(seats), "kill_target": True} if kill_target else [*seats]
+
     if not previous:
         return [
-            [[STATIONARY]],
-            [[RULE_BASED]],
-            [[RULE_BASED_VARIED]],
+            to_target([STATIONARY]),
+            to_target([RULE_BASED]),
+            to_target([RULE_BASED_VARIED]),
             [[RULE_BASED_VARIED], [RULE_BASED_VARIED]],
         ]
-    return [
-        [[LATEST]],
+    newest, second = previous[0], previous[min(1, len(previous) - 1)]
+    more = kill_target and combinations
+    lineups = [
+        to_target([LATEST]),
         [list(previous)],
-        [[POOL]],
-        [[RULE_BASED_VARIED]],
-        [[previous[0]], [POOL]],
+        to_target([POOL]),
+        to_target([RULE_BASED_VARIED]),
+        to_target([newest], [POOL]) if more else [[newest], [POOL]],
     ]
+    if more:
+        lineups += [
+            to_target([RULE_BASED]),
+            [[newest], [second], [POOL]],
+            {"teammates": [[LATEST]], "opponents": [[newest], [POOL]]},
+        ]
+    return lineups
 
 
 def load_pipeline_config(path: str | Path) -> PipelineConfig:

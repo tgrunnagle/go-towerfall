@@ -25,6 +25,7 @@ from bot.training.lineups.seats import PoolState, SeatChooser
 from bot.training.lineups.spec import (
     EntropySchedule,
     LearningRateSchedule,
+    LineupSpec,
     LineupSpecError,
     Rewards,
     TeamLineup,
@@ -33,6 +34,7 @@ from bot.training.lineups.spec import (
     lineup_label,
     load_spec,
     opponent_seats,
+    plays_kill_target,
     teammate_seats,
 )
 from bot.training.opponent_pool import FrozenPolicies
@@ -764,6 +766,132 @@ class TestLineupSpec:
                 self._write(tmp_path, spec_values(lineups=[[["latest"]], lineup]))
             )
         assert message in str(error.value)
+
+    KILL_TARGET_LINEUP = {"seats": [["latest"], ["pool"]], "kill_target": True}
+
+    def test_kill_target_lineup(self, tmp_path: Path) -> None:
+        """A lineup of seats written as a mapping plays to the spec's kill target if
+        it says so; its label names the format, and its seats count as any do."""
+        spec = load_spec(
+            self._write(
+                tmp_path,
+                spec_values(
+                    kill_target={},
+                    lineups=[
+                        self.KILL_TARGET_LINEUP,
+                        {"seats": [["ppo_gen_000"]]},
+                        [["rule_based"]],
+                    ],
+                    extra_evaluations=[],
+                ),
+            )
+        ).spec
+        assert [plays_kill_target(lineup) for lineup in spec.lineups] == [
+            True,
+            False,
+            False,
+        ]
+        assert spec.lineup_labels() == [
+            "first to 5: latest + pool",
+            "ppo_gen_000",
+            "rule_based",
+        ]
+        assert [opponent_seats(lineup) for lineup in spec.lineups] == [
+            [["latest"], ["pool"]],
+            [["ppo_gen_000"]],
+            [["rule_based"]],
+        ]
+        assert spec.uses_latest() and spec.uses_pool()
+        assert ("lineups[1].seats[0]", "ppo_gen_000") in spec.named_models()
+
+        target = spec.kill_target
+        assert target is not None
+        assert (target.kills, target.max_episode_steps) == (5, 1_500)
+        assert RewardConfig(**target.reward.model_dump()) == RewardConfig(
+            kill_reward=1.0,
+            death_penalty=-1.0,
+            win_reward=1.0,
+            timestep_penalty=-0.001,
+        )
+        partial = LineupSpec.model_validate(
+            spec_values(kill_target={"reward": {"kill_reward": 0.5}})
+        )
+        assert partial.kill_target is not None
+        assert partial.kill_target.reward.win_reward == 1.0
+
+    @pytest.mark.parametrize(
+        ("overrides", "message"),
+        [
+            pytest.param(
+                {"scenarios": {"sudden_death": "on"}},
+                "scenarios.sudden_death: on, but lineups[1] plays to a kill target",
+                id="scenarios-sudden-death",
+            ),
+            pytest.param(
+                {"sudden_death": True},
+                "sudden_death: on, but lineups[1] plays to a kill target",
+                id="fixed-sudden-death",
+            ),
+            pytest.param(
+                {
+                    "lineups": [
+                        [["latest"]],
+                        {
+                            "teammates": [["latest"]],
+                            "opponents": [["pool"], ["rule_based"]],
+                            "kill_target": True,
+                        },
+                    ]
+                },
+                "kill_target: a 2v2 lineup cannot play to a kill target",
+                id="team",
+            ),
+            pytest.param(
+                {"kill_target": None},
+                "lineups[1].kill_target: needs the spec's kill_target block",
+                id="no-block",
+            ),
+            pytest.param(
+                {"kill_target": {"kills": 0}}, "kill_target.kills", id="no-kills"
+            ),
+        ],
+    )
+    def test_kill_target_refusals(
+        self, tmp_path: Path, overrides: dict[str, Any], message: str
+    ) -> None:
+        """AC2.3: each is refused, naming the field."""
+        values = spec_values(
+            **{
+                "kill_target": {"kills": 5},
+                "lineups": [[["latest"]], self.KILL_TARGET_LINEUP],
+                **overrides,
+            }
+        )
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(self._write(tmp_path, values))
+        assert message in str(error.value)
+
+    def test_kill_target_scenarios_have_no_sudden_death(self) -> None:
+        """The kill-target rooms' scenarios are the spec's with sudden death off and
+        no lava delay, which would be refused; the other rooms keep both."""
+        spec = LineupSpec.model_validate(
+            spec_values(
+                kill_target={},
+                lineups=[self.KILL_TARGET_LINEUP, [["latest"]]],
+                scenarios={"maps": ["default"], "item_drops": "on"},
+                lava_delay_sec=5,
+                item_drop_interval_sec=3,
+            )
+        )
+        rooms, target_rooms = spec.scenario_settings, spec.kill_target_scenario_settings
+        assert rooms is not None and target_rooms is not None
+        assert (rooms.spec.sudden_death, rooms.lava_delay_sec) == ("either", 5)
+        assert (target_rooms.spec.sudden_death, target_rooms.lava_delay_sec) == (
+            "off",
+            None,
+        )
+        assert target_rooms.item_drop_interval_sec == 3
+        assert target_rooms.spec.maps == ["default"]
 
     def test_team_latest_needs_init_model_id(self, tmp_path: Path) -> None:
         with pytest.raises(LineupSpecError, match=r"lineups\[1\]\.teammates\[0\]"):

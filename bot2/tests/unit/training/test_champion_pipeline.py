@@ -34,6 +34,7 @@ from typing import Any
 import filelock
 import pytest
 import yaml
+from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from bot.cli.main import app
@@ -56,6 +57,7 @@ from bot.training.champion_pipeline import (
     lineup_trainer_factory,
     load_pipeline_config,
 )
+from bot.training.lineups.spec import LineupSpec
 from bot.training.lineups.trainer import GATES_DIR, STOP_FILE, LineupTrainer
 from bot.training.recipe import recipe_settings
 from bot.training.registry import (
@@ -463,6 +465,85 @@ class TestChampionPipeline:
             "easy", 5, [f"ppo_gen_00{i}" for i in range(5)], 0
         )
         assert five.lineups[1] == [["ppo_gen_004", "ppo_gen_003", "ppo_gen_002"]]
+
+    COMBINATIONS = {"generations": 2, "targets": [[0.5, 0.5]], "episodes": 8}
+
+    @staticmethod
+    def _specs(
+        kill_target: dict[str, Any] | None = None,
+        combinations: dict[str, Any] | None = None,
+    ) -> list[LineupSpec]:
+        """The specs of champions 0, 1 and 3."""
+        values = config_values()
+        if kill_target is not None:
+            values["challenger"]["kill_target"] = kill_target
+        if combinations is not None:
+            values["gate"]["combinations"] = combinations
+        config = PipelineConfig.model_validate(values)
+        lineage = ["gen_0", "gen_1", "gen_2"]
+        return [config.challenger_spec("easy", k, lineage, 0) for k in (0, 1, 3)]
+
+    def test_kill_target_lineups(self) -> None:
+        """AC2.4 of #505: with a kill_target block, a run plays every lineup to the
+        kill target but the formats its gate plays, and a gate with combinations
+        gives it eight lineups. Without the block nothing changes."""
+
+        def formats(spec: LineupSpec) -> tuple[list[str], list[str]]:
+            """The labels of the lineups to the kill target, and of the others."""
+            labels = spec.lineup_labels()
+            prefix = "first to 3: "
+            return (
+                [n.removeprefix(prefix) for n in labels if n.startswith(prefix)],
+                [n for n in labels if not n.startswith(prefix)],
+            )
+
+        zero, one, three = self._specs({"kills": 3}, self.COMBINATIONS)
+        assert formats(zero) == (
+            ["stationary", "rule_based", "rule_based_varied"],
+            ["rule_based_varied + rule_based_varied"],
+        )
+        assert formats(three) == (
+            ["latest", "pool", "rule_based_varied", "gen_2 + pool", "rule_based"],
+            [
+                "gen_2/gen_1/gen_0",
+                "gen_2 + gen_1 + pool",
+                "2v2: gen_2 + pool with latest",
+            ],
+        )
+        # With one previous champion, it plays both of the crowd's champion seats.
+        assert formats(one)[1] == [
+            "gen_0",
+            "gen_0 + gen_0 + pool",
+            "2v2: gen_0 + pool with latest",
+        ]
+
+        zero, _, three = self._specs({"kills": 3})
+        assert formats(zero)[1] == ["rule_based_varied + rule_based_varied"]
+        assert formats(three) == (
+            ["latest", "pool", "rule_based_varied"],
+            ["gen_2/gen_1/gen_0", "gen_2 + pool"],
+        )
+
+        plain = [
+            ["latest"],
+            ["gen_2", "gen_1", "gen_0"],
+            ["pool"],
+            ["rule_based_varied"],
+        ]
+        for combinations in (None, self.COMBINATIONS):
+            spec = self._specs(None, combinations)[-1]
+            assert spec.kill_target is None
+            assert spec.lineups == [
+                *([seat] for seat in plain),
+                [["gen_2"], ["pool"]],
+            ]
+
+    def test_kill_target_block_refuses_sudden_death(self) -> None:
+        """A pipeline whose scenarios all have sudden death cannot have the block."""
+        values = config_values(scenarios={"sudden_death": "on"})
+        values["challenger"]["kill_target"] = {}
+        with pytest.raises(ValidationError, match="scenarios.sudden_death: on"):
+            PipelineConfig.model_validate(values)
 
     def test_start_models_begin_the_lineage(self, tmp_path: Path) -> None:
         """A lineage with start models trains from the newest of them, gated on
