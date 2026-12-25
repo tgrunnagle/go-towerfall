@@ -163,7 +163,8 @@ training and the live `NeuralNetBot` share it.
 | Reference | Description |
 |-----------|-------------|
 | [egocentric.py](../../../bot2/src/bot/observation/egocentric.py) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES`, `ITEM_FEATURES` - Section layouts |
-| [egocentric.py](../../../bot2/src/bot/observation/egocentric.py) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
+| [egocentric.py](../../../bot2/src/bot/observation/egocentric.py) | `EgocentricObservationConfig` - Slots and patch size; `total_size`; `feature_names`, a name per value |
+| [input_groups.py](../../../bot2/src/bot/observation/input_groups.py) | `INPUT_GROUPS`, `ALWAYS_VISIBLE` - The features the [hiding test](hiding-test.md) hides together, by name |
 | [egocentric.py](../../../bot2/src/bot/observation/egocentric.py) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
 
 Built from any player's point of view, given its ID. The layout, in order. Each section has the

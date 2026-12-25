@@ -54,7 +54,8 @@ The Python framework in `bot2/` trains bots with Stable-Baselines3's PPO on a st
 environment: one HTTP request steps every room of the environment. A learner trains against
 the rule-based bot, against snapshots of itself (self-play), or on many lineups at once in worker
 processes (the lineup trainer). The champion pipeline runs lineup training until a snapshot passes
-the champion gate, and the balance evaluation plays the difficulties' champions against each other.
+the champion gate, the balance evaluation plays the difficulties' champions against each other, and
+the hiding test shows which parts of its observation a model uses.
 Models live in a versioned registry, and the Bot Service plays them, or the
 rule-based bot, in live rooms.
 
@@ -68,6 +69,8 @@ rule-based bot, in live rooms.
   self-play and the opponent pool, opponents and curricula
 - [Lineup trainer](bot/lineups.md): seats, lineups, specs, workers, snapshots, the gate
 - [Evaluation, champion gate and champion pipeline](bot/evaluation-and-champions.md)
+- [Hiding test](bot/hiding-test.md): which inputs a model uses, the input groups, how to read a
+  result
 - [Balance evaluation](bot/balance.md): the champions of different difficulties playing each other,
   verdicts and recommendations
 - [Model registry and metrics](bot/registry.md)
@@ -117,6 +120,7 @@ module's `initGame()`.
 | Change training, self-play or opponents | [bot/training.md](bot/training.md) | `bot2/src/bot/training/orchestrator.py`, `self_play.py` |
 | Change the lineup trainer | [bot/lineups.md](bot/lineups.md) | `bot2/src/bot/training/lineups/` |
 | Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py` |
+| See or change which inputs a model uses (the hiding test) | [bot/hiding-test.md](bot/hiding-test.md) | `bot2/src/bot/training/hiding_test.py`, `bot2/src/bot/observation/input_groups.py` |
 | Change the balance evaluation | [bot/balance.md](bot/balance.md) | `bot2/src/bot/training/balance.py`, `bot2/config/balance.yaml` |
 | Change the model registry | [bot/registry.md](bot/registry.md) | `bot2/src/bot/training/registry/` |
 | Change training metrics or the dashboard | [bot/registry.md](bot/registry.md#metrics-logging-trainingmetrics), [bot/cli-and-config.md](bot/cli-and-config.md#dashboard-dashboard) | `bot2/src/bot/training/metrics/`, `bot2/src/bot/dashboard/` |
@@ -198,5 +202,8 @@ Each term links to the section that defines it.
 - **Pairing** and **balance evaluation**: two difficulties, the harder and the easier, whose
   champions play each other 1v1, and one run over the configured pairings with a verdict for each
   ([balance evaluation](bot/balance.md#balance-evaluation-trainingbalancepy)).
+- **Hiding test** and **input group**: matches between a model and an unmodified copy of itself in
+  which one input group of the model's observation is set to 0, and the named set of observation
+  features that is hidden together ([hiding test](bot/hiding-test.md#hiding-test-traininghiding_testpy)).
 - **Winning kill** and **replay**: the death that ends a round with a winner, and the last moments
   around it shown again ([replay](frontend/effects.md#replay-replayjs)).
