@@ -597,6 +597,26 @@ Acting on the report changes one difficulty at a time, then runs the evaluation 
 
 See `docs/architecture/bot/balance.md` for every rule.
 
+### Which inputs a model uses
+
+The **hiding test** plays a model 1v1 against an unmodified copy of itself while one group of
+its inputs is set to 0, and reports how far its decisive win rate falls below the row that
+hides nothing. A group the model relies on costs it matches:
+
+```bash
+uv run python -m bot.cli model hiding-test ppo_gen_002 --registry models \
+    --server http://localhost:<backend port> --report hiding.json
+```
+
+`--group items --group terrain` plays only those groups, beside `nothing`, which is always
+played. The groups are `items`, `powers`, `hazards`, `room_effects`, `mechanics` (those four
+together, and other players' `cloaked`), `arrows` and `terrain`. The default is 1,792 matches per group on every map and
+scenario, which shows a difference of about 3.3 points or more; a smaller one, and one in a
+mechanic that hardly came up (the second table), stays invisible. With seven groups about
+one table in three shows a difference by chance, so repeat a surprising row with another
+`--seed`. It is a diagnostic: it records nothing, and no gate reads it. See
+`docs/architecture/bot/hiding-test.md` for the groups and every column.
+
 ### Shipping a model
 
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
@@ -787,6 +807,7 @@ uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponen
 uv run python -m bot.cli model evaluate <id> --opponent <id-a>,<id-b>  # free-for-all against two different opponents
 uv run python -m bot.cli model gate <id> --previous <id-a>,<id-b> --config gate.yaml  # The champion gate: every cell, pass or fail (exit 0 or 1)
 uv run python -m bot.cli model gate <id> --config gate.yaml --report gate.json  # Champion 0's gate, its cells also written as JSON
+uv run python -m bot.cli model hiding-test <id> --registry models --report hiding.json  # Which inputs it uses: win rate against itself with one group of them hidden at a time
 uv run python -m bot.cli model balance --config config/balance.yaml --registry <champions>  # Easy, medium and hard champions against each other: verdicts and what to change (exit 0 when balanced)
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 uv run python -m bot.cli model copy <id> --registry <from> --to <registry>  # Copy a model to another registry

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.table import Table
@@ -23,6 +24,8 @@ from bot.gym.opponents import OPPONENT_STAGES, Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS, RoomSettings
+from bot.models.room_settings import MAX_ITEM_DROP_INTERVAL_SEC
+from bot.observation.input_groups import INPUT_GROUPS
 from bot.training.balance import (
     BalanceConfig,
     BalanceConfigError,
@@ -44,11 +47,19 @@ from bot.training.champion_gate import (
     GateCell,
     GateConfig,
     GateConfigError,
-    GateResult,
     check_previous,
     load_gate_config,
     load_gate_player,
     server_layouts,
+)
+from bot.training.hiding_test import (
+    DEFAULT_EPISODES,
+    DEFAULT_NUM_ENVS,
+    GroupRow,
+    HidingTest,
+    HidingTestConfig,
+    load_hiding_test_model,
+    select_groups,
 )
 from bot.training.opponent_pool import (
     DecisionIntervalError,
@@ -625,6 +636,17 @@ def evaluate_model(
     console.print(table)
 
 
+def _write_report(
+    report_path: Path, report: dict[str, Any], error: Callable[[str], typer.Exit]
+) -> None:
+    """Write a command's report as JSON, or exit as its error function says."""
+    try:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2) + "\n")
+    except OSError as e:
+        raise error(f"Cannot write the report: {e}") from None
+
+
 GATE_EXIT_PASS = 0
 GATE_EXIT_FAIL = 1
 GATE_EXIT_ERROR = 2
@@ -744,7 +766,7 @@ def gate_model(
     console.print()
     console.print(_gate_table(result.cells, result.not_run))
     if report_path is not None:
-        _write_gate_report(report_path, result)
+        _write_report(report_path, result.to_dict(), _gate_error)
     if result.passed:
         console.print(f"[bold green]Gate passed:[/bold green] {model_id}")
         raise typer.Exit(GATE_EXIT_PASS)
@@ -829,15 +851,6 @@ def _print_cell_progress(result: CellResult) -> None:
         f"{result.lower_bound:.3f}, threshold {result.cell.threshold:.2f}, "
         f"{result.episodes} episodes)"
     )
-
-
-def _write_gate_report(report_path: Path, result: GateResult) -> None:
-    """Write the gate's result as JSON, or exit 2."""
-    try:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
-    except OSError as e:
-        raise _gate_error(f"Cannot write the report: {e}") from None
 
 
 BALANCE_EXIT_BALANCED = 0
@@ -939,7 +952,7 @@ def balance_command(
     console.print(_balance_table(result.pairings))
     _print_balance_judgement(result)
     if report_path is not None:
-        _write_balance_report(report_path, result)
+        _write_report(report_path, result.to_dict(), _balance_error)
     raise typer.Exit(
         BALANCE_EXIT_BALANCED if result.balanced else BALANCE_EXIT_UNBALANCED
     )
@@ -1066,13 +1079,224 @@ def _print_balance_judgement(result: BalanceResult) -> None:
     console.print(f"[bold]Next:[/bold] {result.next_step()}")
 
 
-def _write_balance_report(report_path: Path, result: BalanceResult) -> None:
-    """Write the evaluation's result as JSON, or exit 2."""
+@app.command("hiding-test")
+def hiding_test_command(
+    model_id: Annotated[str, typer.Argument(help="Registry ID of the model to test")],
+    group: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--group",
+            "-g",
+            help="Input group to hide, repeatable (default: every group); one of "
+            f"{', '.join(INPUT_GROUPS)}. nothing, the baseline, is always played",
+        ),
+    ] = None,
+    episodes: Annotated[
+        int,
+        typer.Option("--episodes", "-e", help="Matches per group, at least 1"),
+    ] = DEFAULT_EPISODES,
+    num_envs: Annotated[
+        int,
+        typer.Option("--num-envs", "-n", min=1, help="The most rooms played at once"),
+    ] = DEFAULT_NUM_ENVS,
+    seed: Annotated[
+        int,
+        typer.Option(
+            "--seed",
+            min=0,
+            help="Seed for the scenarios, the rooms and the sampled actions",
+        ),
+    ] = 0,
+    item_drop_interval_sec: Annotated[
+        int | None,
+        typer.Option(
+            "--item-drop-interval-sec",
+            min=1,
+            max=MAX_ITEM_DROP_INTERVAL_SEC,
+            help="Seconds between an item taken and the next one (default: the "
+            "server's 10)",
+        ),
+    ] = None,
+    registry_path: Annotated[
+        str,
+        typer.Option("--registry", "-r", help="Path to model registry"),
+    ] = DEFAULT_REGISTRY_PATH,
+    server_url: Annotated[
+        str,
+        typer.Option(
+            "--server",
+            "-s",
+            help="Game server URL (the server needs TRAINING_STEP_API_ENABLED=true)",
+        ),
+    ] = DEFAULT_HTTP_URL,
+    report_path: Annotated[
+        Path | None,
+        typer.Option("--report", help="Write the settings and the table as JSON here"),
+    ] = None,
+) -> None:
+    """Show which inputs a model uses: play it against itself with one input group
+    of its observation hidden at a time.
+
+    Plays one-life 1v1 matches on every map and scenario against an unmodified copy
+    of the model. Per input group, prints the decisive win rate with its 95% Wilson
+    interval, its difference from the row that hides nothing with Newcombe's 95%
+    interval, and how much the mechanics came up. A group whose difference lies
+    below 0 is one the model uses; one whose interval holds 0 may still be used.
+    Records nothing in the registry.
+
+    Examples:
+        uv run python -m bot.cli model hiding-test ppo_gen_002 --registry models
+        uv run python -m bot.cli model hiding-test ppo_gen_002 --registry models --group items --group powers --report hiding.json
+    """
+    if episodes < 1:
+        # Checked here because typer's own message leaves out the value.
+        raise _hiding_test_error(f"--episodes must be at least 1, got {episodes}")
+    config = HidingTestConfig(
+        episodes=episodes,
+        num_envs=num_envs,
+        seed=seed,
+        item_drop_interval_sec=item_drop_interval_sec,
+    )
     try:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
-    except OSError as e:
-        raise _balance_error(f"Cannot write the report: {e}") from None
+        groups = select_groups(group or [])
+    except ValueError as e:
+        raise _hiding_test_error(str(e)) from None
+    test = _set_up_hiding_test(registry_path, model_id, config, server_url)
+    _print_hiding_test_header(test, groups)
+    try:
+        rows = test.run(groups, on_row=_print_group_progress)
+    except Exception as e:
+        raise _hiding_test_error(f"The hiding test failed: {e}") from None
+
+    console.print()
+    console.print(_hiding_test_table(rows))
+    console.print(_mechanics_table(rows))
+    if report_path is not None:
+        _write_report(report_path, test.report(rows), _hiding_test_error)
+
+
+def _hiding_test_error(message: str) -> typer.Exit:
+    """Print a hiding test error, and the exit for it."""
+    print_plain_error(message)
+    return typer.Exit(1)
+
+
+def _set_up_hiding_test(
+    registry_path: str, model_id: str, config: HidingTestConfig, server_url: str
+) -> HidingTest:
+    """Load the model and read the server's maps, before any room is created, or
+    exit."""
+    try:
+        model = load_hiding_test_model(get_registry(registry_path), model_id, config)
+    except ModelNotFoundError as e:
+        raise _hiding_test_error(str(e)) from None
+    except Exception as e:
+        raise _hiding_test_error(f"Cannot load the model: {e}") from None
+    try:
+        layouts = server_layouts(server_url, SteppedVecEnv)
+        return HidingTest(config, layouts, model, server_url, SteppedVecEnv)
+    except Exception as e:
+        raise _hiding_test_error(f"Cannot set up the hiding test: {e}") from None
+
+
+def _print_hiding_test_header(test: HidingTest, groups: list[str]) -> None:
+    """What the test plays: the model, the groups and the scenarios."""
+    config = test.config
+    steps = test.model.decision_steps
+    interval = config.item_drop_interval_sec
+    console.print(f"[bold]Hiding test:[/bold] {test.model.model_id} against itself")
+    console.print(f"[bold]Groups:[/bold] {', '.join(groups)}")
+    console.print(
+        f"[bold]Decision interval:[/bold] "
+        f"{TICK_MS * config.ticks_per_step * steps} ms "
+        f"({steps} x {config.ticks_per_step} ticks)"
+    )
+    console.print(f"[bold]Matches:[/bold] {config.episodes} per group")
+    console.print(f"[bold]Seed:[/bold] {config.seed}")
+    console.print(
+        f"[bold]Item drop interval:[/bold] "
+        f"{'the server default' if interval is None else f'{interval} s'}"
+    )
+    console.print(
+        f"[bold]Scenarios:[/bold] {sum(len(s) for s in test.scenarios.values())} "
+        f"on {len(test.scenarios)} maps ({', '.join(test.scenarios)})"
+    )
+    console.print()
+
+
+def _print_group_progress(row: GroupRow) -> None:
+    """One line for a group as its matches end."""
+    result = row.result
+    console.print(
+        f"  {result.group}: {result.wins} wins, {result.losses} losses, "
+        f"{result.draws} draws"
+    )
+
+
+def _hiding_test_table(rows: list[GroupRow]) -> Table:
+    """Every group's win rate and its difference from `nothing`. It fits in 80
+    columns, the width of redirected output, so that no number is cut short."""
+    table = Table(
+        title="Hiding Test",
+        caption="Decisive win rate against an unmodified copy in %, and its "
+        "difference from hiding nothing in points, with 95% intervals",
+        pad_edge=False,
+    )
+    table.add_column("Hidden", style="bold", no_wrap=True)
+    for name in (
+        "Matches",
+        "Win\nRate",
+        "Interval",
+        "Difference",
+        "Difference\nInterval",
+    ):
+        table.add_column(name, justify="right")
+    for row in rows:
+        result = row.result
+        low, high = result.interval
+        difference, difference_interval = "", ""
+        if row.difference is not None and row.difference_interval is not None:
+            difference = f"{100 * row.difference:+.1f}"
+            difference_interval = " to ".join(
+                f"{100 * bound:+.1f}" for bound in row.difference_interval
+            )
+        table.add_row(
+            result.group,
+            str(result.matches),
+            f"{100 * result.rate:.1f}",
+            f"{100 * low:.1f} to {100 * high:.1f}",
+            difference,
+            difference_interval,
+        )
+    return table
+
+
+def _mechanics_table(rows: list[GroupRow]) -> Table:
+    """How long every group's matches were and how much the mechanics came up."""
+    table = Table(
+        title="How Much the Mechanics Came Up",
+        caption="Item in Room and Item Held are shares of the model's decisions",
+    )
+    table.add_column("Hidden", style="bold", no_wrap=True)
+    for name in (
+        "Median\nMatch",
+        "At Step\nLimit",
+        "Pickups\n/min",
+        "Item in\nRoom",
+        "Item\nHeld",
+    ):
+        table.add_column(name, justify="right")
+    for row in rows:
+        result = row.result
+        table.add_row(
+            result.group,
+            f"{result.median_match_sec:.1f} s",
+            f"{result.step_limit_share:.1%}",
+            f"{result.item_pickups_per_min:.2f}",
+            f"{result.item_in_room_share:.1%}",
+            f"{result.item_held_share:.1%}",
+        )
+    return table
 
 
 @app.command("delete")

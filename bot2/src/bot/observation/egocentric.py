@@ -270,6 +270,23 @@ class EgocentricObservationConfig:
             + 2 * self.map_size
         )
 
+    @property
+    def feature_names(self) -> tuple[str, ...]:
+        """The name of every value of the observation vector, in order.
+
+        `own.<feature>`, `player.<feature>`, `arrow.<feature>` and
+        `item.<feature>`, the same names in each slot of a section, then
+        `occupancy` and `hazard` for each cell of the two patches.
+        """
+        return (
+            *[f"own.{name}" for name in OWN_FEATURES],
+            *[f"player.{name}" for name in PLAYER_FEATURES] * self.max_other_players,
+            *[f"arrow.{name}" for name in ARROW_FEATURES] * self.max_tracked_arrows,
+            *[f"item.{name}" for name in ITEM_FEATURES] * self.max_tracked_items,
+            *["occupancy"] * self.map_size,
+            *["hazard"] * self.map_size,
+        )
+
 
 DEFAULT_EGOCENTRIC_CONFIG = EgocentricObservationConfig()
 

@@ -63,7 +63,7 @@ OrchestratorConfig
 | [main.py](../../../bot2/src/bot/cli/main.py) | Main Typer application entry point |
 | [commands/train.py](../../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop, running, list) |
 | [commands/curriculum.py](../../../bot2/src/bot/cli/commands/curriculum.py) | `train curriculum` commands (start, resume, status) |
-| [commands/model.py](../../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, gate, balance, copy, export, delete); `balance` runs the [balance evaluation](balance.md) (`bot.training.balance`) |
+| [commands/model.py](../../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, gate, hiding-test, balance, copy, export, delete); `hiding-test` runs the [hiding test](hiding-test.md) (`bot.training.hiding_test`) and `balance` the [balance evaluation](balance.md) (`bot.training.balance`) |
 | [commands/config.py](../../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show, diff) |
 | [dashboard/cli.py](../../../bot2/src/bot/dashboard/cli.py) | `dashboard` commands (generate, summary, compare), see [Dashboard](#dashboard-dashboard) |
 | [utils/](../../../bot2/src/bot/cli/utils/) | `output.py` and `progress.py`, the commands' tables, messages and progress display |
