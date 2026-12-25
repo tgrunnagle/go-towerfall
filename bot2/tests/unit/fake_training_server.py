@@ -324,16 +324,24 @@ class FakeTrainingServer:
         self._pending_opponent_hazard_deaths[room_index] += 1
 
     def kill(
-        self, room_index: int, killer_id: str, victim_id: str, *, stomp: bool = False
+        self,
+        room_index: int,
+        killer_id: str,
+        victim_id: str,
+        *,
+        stomp: bool = False,
+        respawn: bool = False,
     ) -> None:
         """Count a kill between two players of a free-for-all room at once. The next
-        step reports it, and the victim dead until the room's reset."""
+        step reports it, and the victim dead until the room's reset, or with
+        respawn alive, as a room without disableRespawn does."""
         room = self.rooms[room_index]
         room.kills[killer_id] += 1
         if stomp:
             room.stomp_kills[killer_id] += 1
         room.deaths[victim_id] += 1
-        room.dead.add(victim_id)
+        if not respawn:
+            room.dead.add(victim_id)
 
     def kill_by_hazard(self, room_index: int, victim_id: str) -> None:
         """Count a death nobody is credited with (spikes, lava) in a free-for-all
