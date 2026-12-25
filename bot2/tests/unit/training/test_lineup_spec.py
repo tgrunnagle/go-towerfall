@@ -15,16 +15,19 @@ import numpy as np
 import pytest
 import yaml
 
+from bot.config import NetworkConfig
 from bot.controls import CONTROL_DIMS
 from bot.gym import SteppedVecEnv, opponents
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.reward import RewardConfig
 from bot.models import RoomSettings, ScenarioSpec
+from bot.training.champion_pipeline import load_pipeline_config
 from bot.training.lineups import seats
 from bot.training.lineups.seats import PoolState, SeatChooser
 from bot.training.lineups.spec import (
     EntropySchedule,
     LearningRateSchedule,
+    LineupSpec,
     LineupSpecError,
     Rewards,
     TeamLineup,
@@ -580,6 +583,31 @@ class TestLineupSpec:
             ),
         ):
             check_spec(load_spec(self._write(tmp_path, values)).spec, registry)
+
+    def test_network_base_spec(self) -> None:
+        """AC2.1 of #507: config/network_base.yaml is champion 0's run of
+        config/mechanics.yaml with a new 256 x 256 tanh network, but for its gate, its
+        recipe and how often it saves, and trains 20,000,000 decisions."""
+        config = Path(__file__).resolve().parents[3] / "config"
+        spec = load_spec(config / "network_base.yaml").spec
+        assert spec.init_model_id is None
+        assert spec.network == NetworkConfig(hidden_sizes=[256, 256], activation="tanh")
+        assert spec.decision_ticks == 12
+        assert (spec.ppo.gamma, spec.ppo.gae_lambda) == (0.995, 0.975)
+        assert spec.learning_rate.start == 3.0e-4
+        assert spec.planned_steps == spec.stop_step == 20_000_000
+        assert spec.gate is None
+
+        champion_0 = load_pipeline_config(config / "mechanics.yaml").challenger_spec(
+            "hard", 0, [], 0
+        )
+        differs = {
+            name
+            for name in LineupSpec.model_fields
+            if getattr(spec, name) != getattr(champion_0, name)
+        }
+        # The run seed counts the difficulty, as config/pipeline.yaml says.
+        assert differs == {"gate", "recipe", "seed", "snapshot_interval"}
 
     def test_stationary_seat(self, tmp_path: Path) -> None:
         """AC1.2: a stationary seat sends no events; [stationary, rule_based] is a
