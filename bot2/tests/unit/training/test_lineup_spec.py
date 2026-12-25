@@ -134,13 +134,13 @@ class TestLineupSpec:
             ({"stop_step": 20_000}, "stop_step", "exceeds planned_steps"),
             ({"unknown": 1}, "unknown", "Extra inputs are not permitted"),
             (
-                {"one_v_one_reward": {"arrow_pickup_reward_limit": 0}},
-                "one_v_one_reward.arrow_pickup_reward_limit",
+                {"one_v_one_reward": {"arrows_held_cap": 0}},
+                "one_v_one_reward.arrows_held_cap",
                 "greater than or equal to 1",
             ),
             (
-                {"team_reward": {"arrow_pickup_reward_window_sec": 0}},
-                "team_reward.arrow_pickup_reward_window_sec",
+                {"team_reward": {"self_landing_radius_px": 0}},
+                "team_reward.self_landing_radius_px",
                 "greater than 0",
             ),
         ],
@@ -674,13 +674,16 @@ class TestLineupSpec:
                 "teammate_kill_reward": 0.25,
             }
 
-    def test_pickup_rewards_reach_the_rooms_reward(self, tmp_path: Path) -> None:
-        """#461: a spec's pickup settings are `RewardConfig`'s, in any room kind."""
+    def test_item_and_arrow_rewards_reach_the_rooms_reward(
+        self, tmp_path: Path
+    ) -> None:
+        """#461, #506: a spec's item and arrow settings are `RewardConfig`'s, in any room kind."""
         settings = {
-            "arrow_pickup_reward": 0.05,
             "item_pickup_reward": 0.1,
-            "arrow_pickup_reward_limit": 2,
-            "arrow_pickup_reward_window_sec": 5.0,
+            "arrows_held_reward": 0.05,
+            "arrows_held_cap": 3,
+            "self_landing_penalty": -0.02,
+            "self_landing_radius_px": 40.0,
         }
         spec = load_spec(
             self._write(

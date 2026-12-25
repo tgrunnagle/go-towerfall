@@ -37,6 +37,7 @@ from pydantic import (
 )
 
 from bot.config.ppo_config import ACTIVATIONS, NetworkConfig
+from bot.gym.reward import DEFAULT_ARROWS_HELD_CAP, DEFAULT_SELF_LANDING_RADIUS_PX
 from bot.gym.termination import DEFAULT_KILL_TARGET, KILL_TARGET_MAX_EPISODE_STEPS
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, RoomSettings
 from bot.models.room_settings import ROOM_SETTING_FIELDS
@@ -157,10 +158,13 @@ class Rewards(BaseModel):
     stomp_kill_reward: float | None = None
     win_reward: float = 0.0
     teammate_kill_reward: float = 0.0
-    arrow_pickup_reward: float = 0.0
     item_pickup_reward: float = 0.0
-    arrow_pickup_reward_limit: int = Field(1, ge=1)
-    arrow_pickup_reward_window_sec: float = Field(3.0, gt=0)
+    arrows_held_reward: float = 0.0
+    arrows_held_cap: int = Field(DEFAULT_ARROWS_HELD_CAP, ge=1)
+    self_landing_penalty: float = 0.0
+    self_landing_radius_px: float = Field(
+        DEFAULT_SELF_LANDING_RADIUS_PX, gt=0, allow_inf_nan=False
+    )
 
 
 class TeamRewards(Rewards):

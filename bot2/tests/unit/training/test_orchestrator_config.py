@@ -57,12 +57,12 @@ class TestOrchestratorConfig:
             ),
             ({"snapshot_interval": 0}, "snapshot_interval must be at least 1"),
             (
-                {"arrow_pickup_reward_limit": 0},
-                "arrow_pickup_reward_limit must be at least 1",
+                {"arrows_held_cap": 0},
+                "arrows_held_cap must be at least 1",
             ),
             (
-                {"arrow_pickup_reward_window_sec": 0},
-                "arrow_pickup_reward_window_sec must be greater than 0",
+                {"self_landing_radius_px": 0},
+                "self_landing_radius_px must be greater than 0",
             ),
             (
                 {"opponent_sampling": {"latest": 0.5, "earlier": 0.5}},

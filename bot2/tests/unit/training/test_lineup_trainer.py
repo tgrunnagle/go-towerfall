@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from bot.gym import SteppedVecEnv, stepped_env
@@ -51,6 +52,7 @@ from tests.unit.training.lineup_helpers import (
 )
 from tests.unit.training.lineup_specs import (
     EVAL_EPISODES,
+    ROLLOUT,
     make_registry,
     write_fresh_spec,
     write_spec,
@@ -233,6 +235,44 @@ class TestLineupTrainer:
         [snapshot] = result.snapshots
         assert snapshot.hyperparameters["kill_target"]["kills"] == 2
 
+    def test_progress_lines_count_kills_and_deaths(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """#506: the progress line of each lineup gives its win rate, kills, deaths
+        and length apart from the others'."""
+        trainer = make_trainer(tmp_path, stop_after=ROLLOUT)
+        trainer.run()
+        for recent in trainer._recent:
+            recent.clear()
+
+        def finished(outcome: str, kills: int, deaths: int, steps: int) -> Any:
+            return {
+                "episode": {
+                    "outcome": outcome,
+                    "kills": kills,
+                    "deaths": deaths,
+                    "l": steps,
+                }
+            }
+
+        # Rooms 0 and 1 play `latest`, rooms 2 and 3 the free-for-all
+        trainer.on_step(
+            np.array([True, True, True, False]),
+            [
+                finished("win", 5, 2, 700),
+                finished("loss", 4, 5, 900),
+                finished("draw", 1, 3, 1500),
+                {},
+            ],
+        )
+        with caplog.at_level("INFO"):
+            trainer._log_progress()
+
+        assert [line.split() for line in caplog.messages[1:3]] == [
+            "50.0% won, 4.50 kills, 3.50 deaths, 800 steps: latest".split(),
+            "0.0% won, 1.00 kills, 3.00 deaths, 1500 steps: ppo_gen_000 + pool".split(),
+        ]
+
     def test_team_lineup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """AC3.5, AC3.4, AC4.2: a team lineup whose only latest is its teammate
         seat plays the latest weights there, its rooms are 2v2 with team_reward,
@@ -293,10 +333,11 @@ class TestLineupTrainer:
             "stomp_kill_reward": None,
             "win_reward": 0.0,
             "teammate_kill_reward": 0.25,
-            "arrow_pickup_reward": 0.0,
             "item_pickup_reward": 0.0,
-            "arrow_pickup_reward_limit": 1,
-            "arrow_pickup_reward_window_sec": 3.0,
+            "arrows_held_reward": 0.0,
+            "arrows_held_cap": 2,
+            "self_landing_penalty": 0.0,
+            "self_landing_radius_px": 60.0,
         }
         assert snapshot.hyperparameters["one_v_one_reward"]["teammate_kill_reward"] == 0
         by_label = {e.opponent_label: e for e in snapshot.evaluations}
