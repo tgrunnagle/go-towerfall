@@ -58,6 +58,17 @@ validated whole, so one file serves the runs of every difficulty it lists. `--di
 before `--out` is touched, naming it and the config file, and the script exits 2.
 [bot2/config/pipeline.yaml](../../../bot2/config/pipeline.yaml) is the maintainer's pipeline: easy
 at 6 decision steps (480 ms), medium at 3 (240 ms) and hard at 1 (80 ms).
+[bot2/config/mechanics.yaml](../../../bot2/config/mechanics.yaml) trains one lineage, hard at 3
+decision steps, on from the three shipped models, with a budget of 20,000,000 decisions and a gate
+with `combinations`. Both have `recipe_version` 2: a `kill_target` block (first to 5 kills, at most
+120 s) whose [reward](gym.md#reward-function-gymrewardpy) pays for items and arrows held and charges
+time and self-landings, `item_drop_interval_sec: 3`, and a kill-target cell in the gate. A match
+stalled to its limit returns less than one lost 4 to 5 in half the time.
+
+**The gate keeps the server's item timing.** `item_drop_interval_sec` is a field of the challenger's
+template, not of `GateConfig`: the challenger's rooms with items drop one every 3 s, so it meets many
+more of them, while the gate's rooms ask for no interval and keep the server's 10 s. The gate judges
+a model on the matches it will play live.
 
 **Start models.** A difficulty's `start_models` are shipped models (IDs in `bot2/models/`), oldest
 first, that begin its lineage: they are copied into the champions registry as champions 0, 1 and so

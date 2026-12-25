@@ -118,7 +118,7 @@ module's `initGame()`.
 | Change the training step API or stepped rooms | [backend/training-step.md](backend/training-step.md), [bot/gym.md](bot/gym.md) | `backend/pkg/server/http_handlers.go`, `bot2/src/bot/gym/stepped_env.py` |
 | Add or change a SIEM event or a client limit | [backend/siem-and-limits.md](backend/siem-and-limits.md) | `backend/pkg/server/siem_events.go`, `client_limits.go` |
 | Change the observation or the controls | [bot/actions-and-observation.md](bot/actions-and-observation.md) | `bot2/src/bot/observation/egocentric.py`, `bot2/src/bot/controls.py` |
-| Change the reward, episode end or match formats | [bot/gym.md](bot/gym.md), [bot/termination.md](bot/termination.md) | `bot2/src/bot/gym/reward.py`, `termination.py` |
+| Change the reward, episode end or match formats | [bot/gym.md](bot/gym.md), [bot/termination.md](bot/termination.md) | `bot2/src/bot/gym/reward.py`, `self_landing.py`, `termination.py` |
 | Change training, self-play or opponents | [bot/training.md](bot/training.md) | `bot2/src/bot/training/orchestrator.py`, `self_play.py` |
 | Change the lineup trainer | [bot/lineups.md](bot/lineups.md) | `bot2/src/bot/training/lineups/` |
 | Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md), [bot/champion-gate.md](bot/champion-gate.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py`, `recipe.py` |
@@ -191,6 +191,9 @@ Each term links to the section that defines it.
   standing or kill target), and a match in which players respawn and the first player to a set number
   of kills wins ([termination](bot/termination.md#termination-gymterminationpy)). Not a match's round
   wins, "first to N" in the live game.
+- **Arrows-held reward** and **self-landing**: a reward for the change in the arrows a bot holds, and
+  an ordinary arrow that comes to rest beside its shooter, which can cost a penalty
+  ([reward function](bot/gym.md#reward-function-gymrewardpy)).
 - **Seat**, **lineup** and **lineup spec**: one opponent player in a room, the seats of one
   worker's rooms, and the YAML file a lineup trainer run reads
   ([lineup trainer](bot/lineups.md#lineup-trainer-traininglineups)).

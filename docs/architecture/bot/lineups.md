@@ -129,7 +129,8 @@ are every worker's rooms in the order of the lineups. A worker's frozen policies
 `VecEnv` base class. A worker's error reaches the parent as `WorkerError`, with the worker's
 traceback, and so does a worker that sends no reply to a step or reset within 600 seconds
 (`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50 rollouts the run logs
-its step rate and each lineup's win rate and episode length over its last 3,000 episodes (a team
+its step rate and each lineup's win rate, and mean kills, deaths and episode length, over its last
+3,000 episodes (a team
 lineup labelled `2v2: <opponent seats> with <teammate seat>`, a kill-target one
 `first to <kills>: <seats>`), and with
 `scenarios`, how many scenarios its episodes have played, on how many maps, and its episodes by map

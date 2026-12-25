@@ -6,7 +6,8 @@
 > [`bot2/src/bot/gym/opponents.py`](../../../bot2/src/bot/gym/opponents.py),
 > [`bot2/src/bot/models/scenarios.py`](../../../bot2/src/bot/models/scenarios.py),
 > [`bot2/src/bot/models/room_settings.py`](../../../bot2/src/bot/models/room_settings.py),
-> [`bot2/src/bot/gym/reward.py`](../../../bot2/src/bot/gym/reward.py)
+> [`bot2/src/bot/gym/reward.py`](../../../bot2/src/bot/gym/reward.py),
+> [`bot2/src/bot/gym/self_landing.py`](../../../bot2/src/bot/gym/self_landing.py)
 >
 > **Related**: [Termination, match formats and outcomes](termination.md), [Training orchestration, self-play and opponents](training.md), [Actions, data models
 > and observation](actions-and-observation.md), [Training step API and training
@@ -220,6 +221,7 @@ writes and sends them together.
 | [reward.py](../../../bot2/src/bot/gym/reward.py) | `RewardConfig` - Reward parameters |
 | [reward.py](../../../bot2/src/bot/gym/reward.py) | `RewardFunction` Protocol |
 | [reward.py](../../../bot2/src/bot/gym/reward.py) | `StandardRewardFunction` - Default implementation |
+| [self_landing.py](../../../bot2/src/bot/gym/self_landing.py) | `SelfLandingTracker` - Counts the agent's arrows that land beside it |
 
 **Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None
 (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value
@@ -229,10 +231,25 @@ and kill-target matches, where a kill is not yet a win. `teammate_kill_reward` (
 each kill of the agent's teammate in a team room, by arrow or stomp, is not the agent's kill: it
 earns no `kill_reward` and is not in the episode's `kills`.
 
-**Pickups:** `item_pickup_reward` (0.0) is earned by each
-[item pickup](../backend/training-step.md#training-step-api) of the agent, and `arrow_pickup_reward`
-(0.0) by an arrow pickup. At most `arrow_pickup_reward_limit` (1) arrow pickups earn it in any
-`arrow_pickup_reward_window_sec` (3.0) of sim time, so shooting at its own feet and picking the
-arrow up does not pay. The window slides over the rewarded pickups and starts empty with each
-episode; a pickup past the limit is still counted in the episode's info. A limit below 1 or a window
-not above 0 is refused. A training config, and each reward of a lineup spec, sets the four.
+**Items and arrows:** three parts, all 0.0 by default. A training config, and each reward of a
+lineup spec, sets them.
+
+- `item_pickup_reward` is earned by each [item
+  pickup](../backend/training-step.md#training-step-api) of the agent. Arrow pickups earn nothing
+  themselves; they are only counted in the episode's info.
+- `arrows_held_reward` is paid on the change in `min(arrows held, arrows_held_cap)` (cap 2, at least
+  1) over a step: gained for each arrow up to the cap, however it came (a pickup or a catch), and
+  taken back for each one lost. Shooting an arrow and picking it up cancel out, so it cannot be
+  farmed. A death's step pays nothing and the count starts again from the arrows the agent has when
+  it next lives, so a respawn's 4 arrows earn nothing. An episode starts with 4, so with a cap of at
+  most 4 the part never sums above 0: it makes running out of arrows cost, and refilling win that back.
+- `self_landing_penalty` (0 or below) is charged once for each ordinary arrow of the agent that comes
+  to rest within `self_landing_radius_px` (60, above 0) of the agent and nearer to it than to every
+  living opponent, by the wrapped distance. Picking the arrow up does not refund it. Arrows shot with
+  an item's power, other players' arrows, and arrows dropped by a death or a popped shield are free,
+  and so is every landing while the agent is dead or no opponent lives.
+
+`SelfLandingTracker` finds the landings in the step results: an arrow of the agent seen in flight
+that now lies, one shot and landed within the step, and one that was also picked up within it, which
+no result shows and the agent's `arrowsShot` and `arrowPickups` counts give away. In a step in which
+the agent dies, arrows first seen lying are taken for dropped ones.
