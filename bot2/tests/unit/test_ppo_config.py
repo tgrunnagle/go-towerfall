@@ -19,6 +19,7 @@ from bot.config import (
     PPOCoreConfig,
     TrainingConfig,
 )
+from tests.unit.fixed_spaces_env import FixedSpacesEnv
 
 
 class TestPPOCoreConfig:
@@ -155,6 +156,14 @@ class TestNetworkConfig:
         config = NetworkConfig()
         with pytest.raises(ValidationError):
             config.activation = "relu"  # ty: ignore[invalid-assignment]
+
+    @pytest.mark.parametrize("activation", ["tanh", "elu", None])
+    def test_slots_needs_relu(self, activation: str | None) -> None:
+        """An activation other than relu is refused, the default tanh included."""
+        values = {"kind": "slots"} | ({"activation": activation} if activation else {})
+        with pytest.raises(ValidationError, match="activation: kind slots needs relu"):
+            NetworkConfig.model_validate(values)
+        assert NetworkConfig(kind="slots", activation="relu").kind == "slots"
 
 
 class TestTrainingConfig:
@@ -313,6 +322,48 @@ core:
         yaml_path.write_text(yaml_content)
         with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
             PPOConfig.from_yaml(str(yaml_path))
+
+    def test_network_kind_default(self) -> None:
+        """AC1.5 of #507: the shipped models load, and a config without `kind` builds
+        the network it built before there were kinds, that of the shipped models."""
+        import torch
+        from stable_baselines3 import PPO
+
+        from bot.training.lineups.trainer import COMMITTED_REGISTRY_DIR
+        from bot.training.registry import ModelRegistry
+
+        network = {"hidden_sizes": [256, 256], "activation": "tanh"}
+        config = PPOConfig.model_validate({"network": network})
+        assert config.network.kind == "mlp"
+        kwargs = config.to_sb3_kwargs()
+        assert kwargs["policy_kwargs"] == {
+            "net_arch": [256, 256],
+            "activation_fn": torch.nn.Tanh,
+            "ortho_init": True,
+        }
+        built = PPO("MlpPolicy", FixedSpacesEnv(), **kwargs)
+
+        shipped = ModelRegistry(COMMITTED_REGISTRY_DIR)
+        models = shipped.list_models()
+        assert len(models) == 3
+        for entry in models:
+            model, _ = shipped.get_sb3_model(entry.model_id, device="cpu")
+            assert str(model.policy) == str(built.policy)
+            built.policy.load_state_dict(model.policy.state_dict())
+
+    @pytest.mark.parametrize("kind", ["mlp", "slots"])
+    def test_model_hyperparameters_name_the_network(self, kind: str) -> None:
+        """`model_hyperparameters` is the inverse of `to_sb3_kwargs`, the kind
+        included."""
+        from stable_baselines3 import PPO
+
+        from bot.config.ppo_config import model_hyperparameters
+
+        config = PPOConfig.model_validate(
+            {"network": {"kind": kind, "hidden_sizes": [8], "activation": "relu"}}
+        )
+        model = PPO("MlpPolicy", FixedSpacesEnv(), **config.to_sb3_kwargs())
+        assert model_hyperparameters(model, "cpu") == config.model_dump()
 
 
 class TestToSb3Kwargs:

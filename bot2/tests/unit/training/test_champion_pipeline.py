@@ -42,6 +42,7 @@ from typer.testing import CliRunner
 
 from bot.cli.main import app
 from bot.cli.utils.output import console
+from bot.config import NetworkConfig
 from bot.gym.opponents import StationaryOpponent
 from bot.gym.reward import RewardConfig, StandardRewardFunction
 from bot.models import PlayerStatsDTO
@@ -476,8 +477,9 @@ class TestPipelineConfig:
         for model in models:
             core = model.hyperparameters["core"]
             assert (core["gamma"], core["gae_lambda"]) == (0.995, 0.975)
-            assert network is not None
-            assert network.model_dump(mode="json") == model.hyperparameters["network"]
+            assert network == NetworkConfig.model_validate(
+                model.hyperparameters["network"]
+            )
         assert spec.gate is not None
         assert spec.gate.config.combinations is not None
         # Five of the eight kinds of match play to the kill target
@@ -1930,6 +1932,28 @@ class TestChampionPipeline:
         code, _ = run_pipeline(tmp_path, trainers, resume=True)
         assert code == PipelineExit.COMPLETE
         assert [m.recipe is None for m in champions(tmp_path)] == [True, False, False]
+
+    def test_network_without_a_kind_is_an_mlp(self, tmp_path: Path) -> None:
+        """A lineage whose network was recorded before there were kinds goes on with an
+        mlp, and refuses a slot network."""
+        network = {"hidden_sizes": [64, 64], "activation": "relu"}
+        pipeline = ChampionPipeline(
+            make_config(challenger={**template(), "network": network}),
+            tmp_path,
+            FakeTrainers(),
+            difficulty="easy",
+        )
+        pipeline._check_network(network, "a champion")
+        slots = ChampionPipeline(
+            make_config(
+                challenger={**template(), "network": {"kind": "slots", **network}}
+            ),
+            tmp_path,
+            FakeTrainers(),
+            difficulty="easy",
+        )
+        with pytest.raises(PipelineStateError, match='kind "mlp" -> "slots"'):
+            slots._check_network(network, "a champion")
 
     def test_changed_default_is_refused(self, tmp_path: Path) -> None:
         """A recorded fingerprint that differs though every setting has its recorded

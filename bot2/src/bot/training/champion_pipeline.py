@@ -977,6 +977,8 @@ class ChampionPipeline:
         network = self.config.recipe_spec(self.name).network
         if not isinstance(recorded, dict) or network is None:
             return
+        # A network recorded before there were kinds is an mlp.
+        recorded = {"kind": "mlp", **recorded}
         changes = [
             f"{name} {json.dumps(recorded[name])} -> {json.dumps(value)}"
             for name, value in network.model_dump(mode="json").items()

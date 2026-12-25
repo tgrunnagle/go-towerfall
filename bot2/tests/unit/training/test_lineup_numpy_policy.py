@@ -1,21 +1,27 @@
 """Unit tests for the numpy copy of a policy that lineup workers play (issue #388).
 
 Tests cover:
-- Its logits, against the SB3 policy's, for a two-layer tanh network and a deeper
-  relu network
+- Its logits, against the SB3 policy's, for a two-layer tanh network, a deeper relu
+  network and a slot network
 - The actions it samples, against the softmax of those logits
 - Every activation an SB3 network may have
 """
+
+from typing import Any
 
 import numpy as np
 import pytest
 import torch
 import torch.nn as nn
 from stable_baselines3 import PPO
+from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
-from bot.config.ppo_config import ACTIVATIONS
+from bot.config.ppo_config import ACTIVATIONS, NetworkConfig
 from bot.controls import CONTROL_DIMS
-from bot.observation.egocentric import EgocentricObservationBuilder
+from bot.observation.egocentric import (
+    DEFAULT_EGOCENTRIC_CONFIG,
+    EgocentricObservationBuilder,
+)
 from bot.training.lineups.numpy_policy import (
     ACTIVATION_FUNCTIONS,
     NumpyPolicy,
@@ -30,10 +36,7 @@ def sb3_logits(model: PPO, observations: np.ndarray) -> np.ndarray:
     """The action layer's output of an SB3 policy."""
     policy = model.policy
     with torch.no_grad():
-        features = policy.extract_features(
-            torch.as_tensor(observations), policy.pi_features_extractor
-        )
-        assert isinstance(features, torch.Tensor)
+        features = policy.pi_features_extractor(torch.as_tensor(observations))
         latent = policy.mlp_extractor.forward_actor(features)
         return policy.action_net(latent).numpy()
 
@@ -66,7 +69,16 @@ def observations() -> np.ndarray:
     shape = EgocentricObservationBuilder().observation_space().shape
     assert shape is not None
     rng = np.random.default_rng(0)
-    return rng.uniform(-1, 1, (8, *shape)).astype(np.float32)
+    values = rng.uniform(-1, 1, (16, *shape)).astype(np.float32)
+    # In the second half, slots are present or empty (all zeros), as in a game: the
+    # last observation has none, and those before it some of each kind.
+    sections = DEFAULT_EGOCENTRIC_CONFIG.sections(values[8:])
+    for slots in (sections.players, sections.arrows, sections.items):
+        present = rng.random(slots.shape[:2]) < 0.5
+        present[-1] = False
+        slots[..., 0] = 1.0
+        slots[~present] = 0.0
+    return values
 
 
 def two_layer_tanh_model() -> PPO:
@@ -94,20 +106,45 @@ def deep_relu_model() -> PPO:
     )
 
 
+def slot_model() -> PPO:
+    network = NetworkConfig(kind="slots", hidden_sizes=[64, 32], activation="relu")
+    return PPO(
+        "MlpPolicy",
+        FixedSpacesEnv(),
+        seed=3,
+        device="cpu",
+        n_steps=8,
+        batch_size=8,
+        policy_kwargs=network.policy_kwargs(),
+    )
+
+
+MODELS = {
+    "two_layer_tanh": two_layer_tanh_model,
+    "deep_relu": deep_relu_model,
+    "slots": slot_model,
+}
+
+
 class TestNumpyPolicy:
-    @pytest.mark.parametrize("model_name", ["two_layer_tanh", "deep_relu"])
+    @pytest.mark.parametrize("model_name", list(MODELS))
     def test_matches_the_sb3_policy(
         self, model_name: str, observations: np.ndarray
     ) -> None:
-        """AC2.1: equal logits, and samples that follow their softmax."""
-        model = (
-            deep_relu_model() if model_name == "deep_relu" else two_layer_tanh_model()
-        )
+        """AC2.1 of #388 and AC1.2 of #507: equal logits, on random observations and
+        ones with empty slots, and samples that follow their softmax."""
+        model = MODELS[model_name]()
+        # An untrained action layer is close to 0, and would hide a difference in the
+        # layers before it.
+        with torch.no_grad():
+            next(model.policy.action_net.parameters()).mul_(100)
         # A fixed seed: a correct sampler still fails each test 1% of the time.
         policy = NumpyPolicy(export_weights(model.policy), CONTROL_DIMS, seed=2)
 
         logits = policy.logits(observations)
-        np.testing.assert_allclose(logits, sb3_logits(model, observations), atol=1e-5)
+        expected = sb3_logits(model, observations)
+        assert np.abs(expected).max() > 0.5
+        np.testing.assert_allclose(logits, expected, rtol=0, atol=1e-4)
 
         # The same observation many times: each control's samples follow the
         # softmax of its logits.
@@ -153,3 +190,29 @@ class TestNumpyPolicy:
         b = NumpyPolicy(weights, CONTROL_DIMS, seed=[1, 2]).predict(observations)[0]
         np.testing.assert_array_equal(a, b)
         assert weights.digest() == export_weights(deep_relu_model().policy).digest()
+
+    def test_digest_covers_the_encoders(self) -> None:
+        model = slot_model()
+        before = export_weights(model.policy).digest()
+        with torch.no_grad():
+            model.policy.pi_features_extractor.get_parameter("items.0.bias").add_(1)
+        assert export_weights(model.policy).digest() != before
+
+    def test_refuses_another_features_extractor(self) -> None:
+        class Other(BaseFeaturesExtractor):
+            def __init__(self, observation_space: Any) -> None:
+                super().__init__(observation_space, 581)
+
+            def forward(self, observations: torch.Tensor) -> torch.Tensor:
+                return observations
+
+        model = PPO(
+            "MlpPolicy",
+            FixedSpacesEnv(),
+            device="cpu",
+            n_steps=8,
+            batch_size=8,
+            policy_kwargs={"features_extractor_class": Other},
+        )
+        with pytest.raises(ValueError, match="features extractor Other"):
+            export_weights(model.policy)

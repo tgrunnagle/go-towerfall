@@ -12,7 +12,7 @@ episodes, extra evaluations (with a teammate, in 2v2 rooms), the champion gate i
 snapshots must pass, the recipe its snapshots record, and notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
-the rest against the run's registry: the models it names, their networks, and the
+the rest against the run's registry: the models it names, their spaces, and the
 stop step against the starting model's steps.
 """
 
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -36,7 +35,7 @@ from pydantic import (
     model_validator,
 )
 
-from bot.config.ppo_config import ACTIVATIONS, NetworkConfig
+from bot.config.ppo_config import NetworkConfig
 from bot.gym.reward import DEFAULT_ARROWS_HELD_CAP, DEFAULT_SELF_LANDING_RADIUS_PX
 from bot.gym.termination import DEFAULT_KILL_TARGET, KILL_TARGET_MAX_EPISODE_STEPS
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, RoomSettings
@@ -392,7 +391,7 @@ class LineupSpec(RoomSettings):
     )
     network: NetworkConfig | None = Field(
         None,
-        description="The new network's hidden sizes and activation, without "
+        description="The new network's kind, hidden sizes and activation, without "
         "init_model_id",
     )
     lineups: list[Lineup] = Field(
@@ -729,7 +728,6 @@ def load_spec(path: str | Path, name: str | None = None) -> SpecFile:
 def check_spec(
     spec: LineupSpec,
     registry: ModelRegistry,
-    load_policy: Callable[[str], Any],
     *,
     init_model_id: str | None = None,
     stop_after: int | None = None,
@@ -738,18 +736,17 @@ def check_spec(
     metadata, or None for a new network.
 
     Every model the spec names must be in the registry, an SB3 model with the
-    learner's observation size, action dims and activation, whose decision
-    interval is a whole number of the rooms' steps (the default ticks per step),
-    since it may play a seat or an evaluation, and of the gate's steps for a
-    previous champion. The learner's are the starting model's, or for a new
-    network the current observation's and controls' and the network's
-    activation. The stop step must be above the starting model's steps (0 for a
-    new network) and at most the planned steps.
+    learner's observation size and action dims, whose decision interval
+    is a whole number of the rooms' steps (the default ticks per step), since it may
+    play a seat or an evaluation, and of the gate's steps for a previous champion.
+    Its network's kind, sizes and activation may differ from the learner's. The
+    learner's spaces are the starting model's, or for a new network the current
+    observation's and controls'. The stop step must be above the starting model's
+    steps (0 for a new network) and at most the planned steps.
 
     Args:
         spec: The spec
         registry: The run's registry
-        load_policy: The SB3 policy of a registry model, such as `FrozenPolicies`
         init_model_id: The starting model, if not the spec's
         stop_after: Steps to train from the starting model's steps, in place of
             the spec's stop step
@@ -794,7 +791,7 @@ def check_spec(
                 error = DecisionIntervalError(model_id, decision_ticks, ticks_per_step)
                 raise LineupSpecError(f"{field}: {error}")
 
-    learner = _learner(spec, init_model_id, metadata, load_policy)
+    learner = _learner(spec, init_model_id, metadata)
     for field, model_id in others:
         architecture = metadata[model_id].architecture
         if architecture.observation_size != learner.observation_size:
@@ -807,12 +804,6 @@ def check_spec(
             raise LineupSpecError(
                 f"{field}: model {model_id!r} has action dims "
                 f"{architecture.action_dims}, the learner {learner.action_dims}"
-            )
-        activation = _activation(load_policy(model_id))
-        if activation != learner.activation:
-            raise LineupSpecError(
-                f"{field}: model {model_id!r} has activation {activation}, the "
-                f"learner {learner.activation}"
             )
 
     steps = learner.start_steps
@@ -827,13 +818,11 @@ def check_spec(
 
 @dataclass(frozen=True)
 class _Learner:
-    """What `check_spec` holds every model to: the learner's spaces, activation
-    and start."""
+    """What `check_spec` holds every model to: the learner's spaces and start."""
 
     start: ModelMetadata | None
     observation_size: int
     action_dims: list[int] | None
-    activation: str
     start_steps: int
     name: str
 
@@ -842,7 +831,6 @@ def _learner(
     spec: LineupSpec,
     init_model_id: str | None,
     metadata: dict[str, ModelMetadata],
-    load_policy: Callable[[str], Any],
 ) -> _Learner:
     """The learner of a run: its starting model's, or a new network's of the
     current observation and controls."""
@@ -852,7 +840,6 @@ def _learner(
             start=start,
             observation_size=start.architecture.observation_size,
             action_dims=start.architecture.action_dims,
-            activation=_activation(load_policy(init_model_id)),
             start_steps=start.training_metrics.total_timesteps,
             name=init_model_id,
         )
@@ -866,13 +853,6 @@ def _learner(
         start=None,
         observation_size=EgocentricObservationConfig().total_size,
         action_dims=list(CONTROL_DIMS),
-        activation=ACTIVATIONS[spec.network.activation].__name__,
         start_steps=0,
         name="a new network",
     )
-
-
-def _activation(policy: Any) -> str:
-    """The name of an SB3 policy's activation class."""
-    activation = getattr(policy, "activation_fn", None)
-    return getattr(activation, "__name__", str(activation))

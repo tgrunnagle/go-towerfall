@@ -83,6 +83,7 @@ CHANGES: dict[str, list[Change]] = {
         challenger(network={"hidden_sizes": [256, 128]}),
         challenger(network={"activation": "relu"}),
         challenger(network={"ortho_init": False}),
+        challenger(network={"kind": "slots", "activation": "relu"}),
     ],
     "decision_steps": [
         top(difficulties=[{"name": "easy", "decision_steps": 5}]),
@@ -167,7 +168,7 @@ SAME: dict[str, Change] = {
         ]
     ),
     "defaults written out": challenger(
-        network={"ortho_init": True},
+        network={"kind": "mlp", "ortho_init": True},
         one_v_one_reward={"kill_reward": 1.0, "death_penalty": -1},
         team_reward={},
         opponent_sampling={"latest": 0.5},

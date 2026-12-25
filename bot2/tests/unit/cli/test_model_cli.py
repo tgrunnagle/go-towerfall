@@ -17,6 +17,7 @@ from typer.testing import CliRunner, Result
 from bot.cli.commands import model as model_cli
 from bot.cli.main import app
 from bot.cli.utils.output import console
+from bot.config import NetworkConfig
 from bot.gym import Opponent, OpponentStage, SteppedVecEnv, make_opponent
 from bot.gym.model_opponent import ModelOpponent
 from bot.training.registry import (
@@ -179,6 +180,7 @@ class TestModelCli:
         assert listed(_SHIPPED_MODELS) == dict.fromkeys(model_ids, "unversioned")
         shown = show(_SHIPPED_MODELS, "ppo_gen_002")
         assert "Recipe Version: unversioned" in shown
+        assert "Network: mlp" in shown
         assert "Hidden Sizes: 256, 256" in shown
         assert "Actor Hidden" not in shown
 
@@ -190,7 +192,18 @@ class TestModelCli:
         assert listed(registry.registry_path) == {model_id: "3"}
         shown = show(registry.registry_path, model_id)
         assert f"Recipe Version: 3 (fingerprint {fingerprint})" in shown
+        assert "Network: unknown" in shown
         assert "Hidden Sizes: unknown" in shown
+
+        network = NetworkConfig(kind="slots", hidden_sizes=[32], activation="relu")
+        model_id = add_sb3_model(
+            registry,
+            network=network,
+            hyperparameters={"network": network.model_dump()},
+        )
+        shown = show(registry.registry_path, model_id)
+        assert "Network: slots" in shown
+        assert "Hidden Sizes: 32" in shown
 
 
 @pytest.mark.usefixtures("wide_console")

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import torch.nn as nn
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 if TYPE_CHECKING:
     from stable_baselines3 import PPO
@@ -95,13 +95,18 @@ class PPOCoreConfig(BaseModel):
 class NetworkConfig(BaseModel):
     """Neural network architecture configuration.
 
-    These parameters define the structure of SB3's MlpPolicy: the hidden
-    layer sizes of its separate policy and value networks and their
+    These parameters define the structure of SB3's MlpPolicy: what its separate
+    policy and value networks start with, their hidden layer sizes and their
     activation function.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    kind: Literal["mlp", "slots"] = Field(
+        "mlp",
+        description="mlp: the hidden layers read the observation; slots: they read "
+        "the slot network's encoders (bot.slot_network), which need relu",
+    )
     hidden_sizes: list[int] = Field(
         default=[64, 64],
         min_length=1,
@@ -115,6 +120,31 @@ class NetworkConfig(BaseModel):
         True,
         description="Use orthogonal weight initialization",
     )
+
+    @model_validator(mode="after")
+    def _check_activation(self) -> "NetworkConfig":
+        if self.kind == "slots" and self.activation != "relu":
+            raise ValueError(
+                f"activation: kind slots needs relu, as its encoders use, got "
+                f"{self.activation}"
+            )
+        return self
+
+    def policy_kwargs(self) -> dict[str, Any]:
+        """The `policy_kwargs` that make SB3's MlpPolicy this network."""
+        kwargs: dict[str, Any] = {
+            "net_arch": list(self.hidden_sizes),
+            "activation_fn": ACTIVATIONS[self.activation],
+            "ortho_init": self.ortho_init,
+        }
+        if self.kind == "slots":
+            # Imported here, as it imports Stable-Baselines3
+            from bot.slot_network import SlotExtractor
+
+            kwargs["features_extractor_class"] = SlotExtractor
+            # The actor and the critic each have encoders of their own.
+            kwargs["share_features_extractor"] = False
+        return kwargs
 
 
 class TrainingConfig(BaseModel):
@@ -209,11 +239,7 @@ class PPOConfig(BaseModel):
             "max_grad_norm": core.max_grad_norm,
             "target_kl": self.training.target_kl,
             "device": self.training.device,
-            "policy_kwargs": {
-                "net_arch": list(self.network.hidden_sizes),
-                "activation_fn": ACTIVATIONS[self.network.activation],
-                "ortho_init": self.network.ortho_init,
-            },
+            "policy_kwargs": self.network.policy_kwargs(),
         }
 
     def to_yaml(self, path: str) -> None:
@@ -248,6 +274,8 @@ def model_hyperparameters(model: "PPO", device: str) -> dict[str, Any]:
         # SB3 turns clip ranges (and may turn rates) into schedules.
         return float(value(1.0)) if callable(value) else value
 
+    from bot.slot_network import SlotExtractor
+
     policy_kwargs = model.policy_kwargs or {}
     activation = policy_kwargs.get("activation_fn", nn.Tanh)
     names = {cls: name for name, cls in ACTIVATIONS.items()}
@@ -266,6 +294,11 @@ def model_hyperparameters(model: "PPO", device: str) -> dict[str, Any]:
             "max_grad_norm": model.max_grad_norm,
         },
         "network": {
+            "kind": (
+                "slots"
+                if policy_kwargs.get("features_extractor_class") is SlotExtractor
+                else "mlp"
+            ),
             "hidden_sizes": policy_kwargs.get("net_arch", [64, 64]),
             "activation": names.get(activation, activation.__name__),
             "ortho_init": policy_kwargs.get("ortho_init", True),
