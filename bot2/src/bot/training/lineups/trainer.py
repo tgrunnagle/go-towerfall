@@ -37,7 +37,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from stable_baselines3 import PPO
@@ -246,6 +246,15 @@ PlayedKey = tuple[tuple[str, ...], bool, GateKillTarget | None]
 """An opponent cell of a gate: its opponents, whether it is 2v2, and its kill target."""
 
 
+class _Finished(NamedTuple):
+    """What the progress lines count of a finished training episode."""
+
+    won: bool
+    kills: int
+    deaths: int
+    steps: int
+
+
 @dataclass
 class LineupRunResult:
     """What a run did.
@@ -427,7 +436,7 @@ class LineupTrainer:
         self._started = 0.0
         self._first_step = 0
         self._completed_episodes = 0
-        self._recent: list[deque[tuple[str | None, int]]] = []
+        self._recent: list[deque[_Finished]] = []
         self._result = LineupRunResult()
 
     @property
@@ -759,7 +768,12 @@ class LineupTrainer:
             lineup = int(i) // rooms
             self._result.episodes[lineup] += 1
             self._recent[lineup].append(
-                (episode.get("outcome"), int(episode.get("l", 0)))
+                _Finished(
+                    won=episode.get("outcome") == "win",
+                    kills=int(episode.get("kills", 0)),
+                    deaths=int(episode.get("deaths", 0)),
+                    steps=int(episode.get("l", 0)),
+                )
             )
             scenario = episode.get("scenario")
             if scenario:
@@ -776,12 +790,13 @@ class LineupTrainer:
         logger.info("%s steps, %.0f/s", f"{self.steps:,}", rate)
         for label, episodes in zip(self._result.lineups, self._recent, strict=True):
             if episodes:
-                wins = sum(outcome == "win" for outcome, _ in episodes)
-                length = sum(steps for _, steps in episodes) / len(episodes)
+                count = len(episodes)
                 logger.info(
-                    "  %6.1f%% won, %4.0f steps: %s",
-                    100 * wins / len(episodes),
-                    length,
+                    "  %6.1f%% won, %.2f kills, %.2f deaths, %4.0f steps: %s",
+                    100 * sum(e.won for e in episodes) / count,
+                    sum(e.kills for e in episodes) / count,
+                    sum(e.deaths for e in episodes) / count,
+                    sum(e.steps for e in episodes) / count,
                     label,
                 )
         self._log_scenarios()

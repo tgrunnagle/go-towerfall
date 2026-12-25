@@ -39,6 +39,20 @@ class TestOrchestratorConfig:
         assert config.opponent_sampling == OpponentSampling(0.6, 0.4, 0)
         assert OrchestratorConfig.from_dict(config.to_dict()) == config
 
+    def test_old_records_can_be_resumed(self) -> None:
+        """#506: a run recorded with the removed arrow pickup reward off resumes as it
+        was; one that was trained with it is refused."""
+        config = OrchestratorConfig(seed=3, item_pickup_reward=0.1)
+        record = {
+            **config.to_dict(),
+            "arrow_pickup_reward": 0.0,
+            "arrow_pickup_reward_limit": 1,
+            "arrow_pickup_reward_window_sec": 3.0,
+        }
+        assert OrchestratorConfig.from_record(record) == config
+        with pytest.raises(ValueError, match="arrow_pickup_reward 0.05, a reward that"):
+            OrchestratorConfig.from_record({**record, "arrow_pickup_reward": 0.05})
+
     def test_self_play_defaults(self) -> None:
         config = OrchestratorConfig(opponent="self_play")
         assert config.snapshot_interval == 500_000
@@ -57,12 +71,16 @@ class TestOrchestratorConfig:
             ),
             ({"snapshot_interval": 0}, "snapshot_interval must be at least 1"),
             (
-                {"arrow_pickup_reward_limit": 0},
-                "arrow_pickup_reward_limit must be at least 1",
+                {"self_landing_penalty": 0.02},
+                "self_landing_penalty must be at most 0",
             ),
             (
-                {"arrow_pickup_reward_window_sec": 0},
-                "arrow_pickup_reward_window_sec must be greater than 0",
+                {"arrows_held_cap": 0},
+                "arrows_held_cap must be at least 1",
+            ),
+            (
+                {"self_landing_radius_px": 0},
+                "self_landing_radius_px must be greater than 0",
             ),
             (
                 {"opponent_sampling": {"latest": 0.5, "earlier": 0.5}},

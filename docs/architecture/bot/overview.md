@@ -221,7 +221,7 @@ until the lineage ends:
 | Evaluation episodes | 100 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | Lineup spec network | None: the starting model's; without `init_model_id`, `network` is required (`NetworkConfig`, default 64 × 64 tanh) | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
 | Lineup spec gate | None: snapshots are evaluated, not gated | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
-| Pipeline difficulties | easy 6 decision steps (480 ms), medium 3 (240 ms), hard 1 (80 ms); one per run | [pipeline.yaml](../../../bot2/config/pipeline.yaml) |
+| Pipeline difficulties | easy 6 decision steps (480 ms), medium 3 (240 ms), hard 1 (80 ms); one per run. `mechanics.yaml` has hard alone, at 3 | [pipeline.yaml](../../../bot2/config/pipeline.yaml), [mechanics.yaml](../../../bot2/config/mechanics.yaml) |
 | Champions per lineage | 5 | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) |
 | Challenger budget | 30,000,000 decisions past the run's starting model, where its schedules end | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) |
 | Balance targets | medium-easy 0.75, hard-medium 0.75, hard-easy 0.90, each ± 0.05; 3,584 episodes per pairing, half from each side (`bot model balance`) | [balance.py](../../../bot2/src/bot/training/balance.py), [balance.yaml](../../../bot2/config/balance.yaml) |

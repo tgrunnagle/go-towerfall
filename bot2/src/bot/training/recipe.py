@@ -45,6 +45,14 @@ NOT_RECIPE: tuple[str, ...] = (
 """The lineup spec's fields that are not part of the recipe."""
 
 
+REMOVED_SETTINGS: dict[str, float] = {
+    "arrow_pickup_reward": 0.0,
+    "arrow_pickup_reward_limit": 1,
+    "arrow_pickup_reward_window_sec": 3.0,
+}
+"""Reward settings the code no longer has, with the defaults older recipes record."""
+
+
 def recipe_settings(spec: LineupSpec) -> dict[str, Any]:
     """Every recipe setting of a spec, defaults included, as JSON values.
 
@@ -77,7 +85,8 @@ def changed_settings(old: Mapping[str, Any], spec: LineupSpec) -> list[str]:
     A setting the record does not have, as the code did not have it then, is listed
     only if the spec sets it to something other than its default. A record without a
     `network` (see `recipe_settings`) is not compared by it. A block the spec adds,
-    such as `kill_target`, is one change.
+    such as `kill_target`, is one change. A setting the code has removed since
+    (`REMOVED_SETTINGS`) is listed only if it was not at its default.
 
     Args:
         old: The recorded settings, as `recipe_settings` gives them
@@ -106,6 +115,9 @@ def changed_settings(old: Mapping[str, Any], spec: LineupSpec) -> list[str]:
             if name in chosen and not unrecorded_network:
                 changes.append(f"{name}: not recorded -> {json.dumps(after[name])}")
         elif name not in after:
+            setting = name.rpartition(".")[2]
+            if REMOVED_SETTINGS.get(setting) == before[name]:
+                continue
             changes.append(f"{name}: {json.dumps(before[name])} -> no such setting")
         elif before[name] != after[name]:
             changes.append(

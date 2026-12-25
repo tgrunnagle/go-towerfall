@@ -539,9 +539,28 @@ has its champion 0 (`complete` or `plateau`), 1 when it ended `failed`, 2 on an 
 the config, the arguments or `--out`, and 3 when stopped.
 
 A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up to about
-4,700 episodes (more with `combinations`) at each snapshot. For a quick look, lower
+5,150 episodes with `pipeline.yaml` (more with `combinations`) at each snapshot. For a quick look, lower
 `champions_per_lineage`, `budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
 thresholds in a copy of the config.
+
+#### Training on the game's mechanics
+
+[config/mechanics.yaml](config/mechanics.yaml) trains the hard difficulty on from the three
+shipped models, at their 240 ms interval, so its first run trains champion 3:
+
+```bash
+uv run python scripts/train_pipeline.py config/mechanics.yaml --difficulty hard \
+    --url http://localhost:<backend port> --out checkpoints/mechanics
+```
+
+Most of its matches are first to 5 kills with respawns, for up to 120 s, and an item drops
+every 3 s. The matches' `reward` pays for items picked up (`item_pickup_reward`) and for the
+first two arrows held (`arrows_held_reward`, `arrows_held_cap`; losing one takes it back), and
+charges time and each ordinary arrow of its own that lands beside it, nearer to it than to any
+opponent (`self_landing_penalty`, `self_landing_radius_px`), so neither stalling nor shooting at its own feet pays.
+[config/pipeline.yaml](config/pipeline.yaml) trains its difficulties on the same matches and
+rewards. The gate's rooms keep the server's 10 s between items, as live matches do. A run
+fills all 256 rooms of its server, so give it one of its own.
 
 #### The recipe version
 
@@ -552,7 +571,7 @@ model a pipeline trains records that number and a fingerprint of the settings, w
 `model show` prints:
 
 ```yaml
-recipe_version: 1   # required, an integer from 1
+recipe_version: 2   # required, an integer from 1
 ```
 
 Raise it by one when any of those settings changes. A lineage refuses to go on, with exit

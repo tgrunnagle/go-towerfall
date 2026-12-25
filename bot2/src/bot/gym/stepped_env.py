@@ -122,6 +122,7 @@ from bot.gym.opponents import (
     stationary_opponent,
 )
 from bot.gym.reward import RewardConfig, StandardRewardFunction
+from bot.gym.self_landing import SelfLandingTracker
 from bot.gym.termination import (
     TerminationConfig,
     TerminationTracker,
@@ -625,6 +626,15 @@ class SteppedVecEnv(VecEnv):
         self._reward_fns = [
             StandardRewardFunction(reward_config) for _ in range(num_envs)
         ]
+        # One per room, or none at all when a self-landing costs nothing
+        self._self_landings = (
+            [
+                SelfLandingTracker(reward_config.self_landing_radius_px)
+                for _ in range(num_envs)
+            ]
+            if reward_config and reward_config.self_landing_penalty
+            else []
+        )
         self._trackers = [
             TerminationTracker(self._termination_config) for _ in range(num_envs)
         ]
@@ -1341,8 +1351,11 @@ class SteppedVecEnv(VecEnv):
             room.opponent_kills = 0
             room.opponent_stomp_kills = 0
             room.teammate_kills = 0
-            room.agent_stats = self._agent_stats(room, self._player_stats(result))
-            self._reward_fns[i].reset(room.agent_stats)
+            stats = self._player_stats(result)
+            room.agent_stats = self._agent_stats(room, stats)
+            self._reward_fns[i].reset(room.agent_stats, self._arrows_held(room))
+            if self._self_landings:
+                self._self_landings[i].reset(room.state, stats)
             self._trackers[i].reset()
         for opponent in self._others:
             opponent.reset(indices)
@@ -1633,10 +1646,16 @@ class SteppedVecEnv(VecEnv):
             }
         )
 
+    def _arrows_held(self, room: _Room) -> int | None:
+        """The arrows the agent holds, or None while it is dead."""
+        agent = self._state(room).players[room.agent_id]
+        return None if agent.dead else agent.arrow_count
+
     def _score(
         self, env_index: int, room: _Room, stats: dict[str, Any]
     ) -> tuple[float, bool, bool, str | None]:
-        """Reward and termination for one room's step, from its player stats.
+        """Reward and termination for one room's step, from its player stats and the
+        state it ended in.
 
         In a room with teams:
 
@@ -1655,7 +1674,12 @@ class SteppedVecEnv(VecEnv):
         previous = reward_fn.get_episode_stats()
         reported = self._agent_stats(room, stats)
         current = self._credited_stats(env_index, reported, previous)
-        reward = reward_fn.calculate(current, room.sim_time_ms)
+        self_landings = 0
+        if self._self_landings:
+            self_landings = self._self_landings[env_index].update(
+                self._state(room), stats, room.agent_id, room.opponent_ids
+            )
+        reward = reward_fn.calculate(current, self._arrows_held(room), self_landings)
 
         tracker = self._trackers[env_index]
         tracker.increment_timestep()

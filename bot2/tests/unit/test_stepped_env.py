@@ -1319,39 +1319,70 @@ class TestOneLifeEpisode:
         assert (episode["catches"], episode["shots"], episode["dashes"]) == (0, 0, 0)
         env.close()
 
-    def test_pickups_are_counted_and_rewarded(self) -> None:
-        """#461: an episode with one arrow pickup and one item pickup returns their
-        rewards more than the same episode without them; a second arrow pickup
-        inside the window is counted and earns nothing, by the rooms' sim time."""
-        config = RewardConfig(arrow_pickup_reward=0.05, item_pickup_reward=0.1)
-        returns = []
-        # An env step is 80 ms, so step 38 is the first one 3 s after step 0.
-        pickups = {
-            0: ("arrowPickups", "itemPickups"),
-            20: ("arrowPickups",),
-            38: ("arrowPickups",),
-        }
-        for scripted in ({}, pickups):
-            server = FakeTrainingServer()
-            env = make_env(
-                server,
-                num_envs=1,
-                reward_config=config,
-                termination_config=TerminationConfig.one_life(max_timesteps=40),
-            )
+    def test_items_arrows_and_landings_are_rewarded(self) -> None:
+        """#461, #506: the rooms score the agent's item pickups, the arrows it holds and
+        its arrows that land beside it, and an episode's info counts its pickups."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=1,
+            reward_config=RewardConfig(
+                timestep_penalty=0.0,
+                item_pickup_reward=0.1,
+                arrows_held_reward=0.05,
+                self_landing_penalty=-0.02,
+            ),
+            termination_config=TerminationConfig.one_life(max_timesteps=6),
+        )
+        for _ in range(2):  # The second episode is scored as the first
+            server.agent_state = {"ac": 2}
+            server.extra_objects[0] = {}
             env.reset()
-            infos: list[dict[str, Any]] = []
-            for step in range(40):
-                for name in scripted.get(step, ()):
-                    server.count_agent_action(0, name)
-                _, _, _, infos = env.step(idle_actions(1))
-            env.close()
+            agent = env.game_state(0).players[env.agent_id(0)]
+
+            def lie(grounded: bool, agent: PlayerState = agent) -> None:
+                """Put the agent's arrow 40 px beside it, in flight or lying."""
+                server.extra_objects[0] = {
+                    "shot": {
+                        "id": "shot",
+                        "objectType": "arrow",
+                        "x": agent.x - 40,
+                        "y": agent.y,
+                        "dx": 0.0,
+                        "dy": 0.0 if grounded else 300.0,
+                        "ag": grounded,
+                        "own": env.agent_id(0),
+                    }
+                }
+
+            rewards = []
+
+            def step() -> list[dict[str, Any]]:
+                _, reward, _, infos = env.step(idle_actions(1))
+                rewards.append(float(reward[0]))
+                return infos
+
+            server.count_agent_action(0, "arrowsShot")
+            server.agent_state = {"ac": 1}
+            lie(grounded=False)
+            step()
+            lie(grounded=True)
+            step()
+            server.count_agent_action(0, "arrowPickups")
+            server.agent_state = {"ac": 2}
+            server.extra_objects[0] = {}
+            step()
+            server.count_agent_action(0, "itemPickups")
+            step()
+            server.agent_state = {"ac": 4}
+            step()
+            infos = step()
+
+            assert rewards == pytest.approx([-0.05, -0.02, 0.05, 0.1, 0, 0])
             episode = infos[0]["episode"]
-            returns.append(episode["r"])
-            assert (episode["arrow_pickups"], episode["item_pickups"]) == (
-                (3, 1) if scripted else (0, 0)
-            )
-        assert returns[1] - returns[0] == pytest.approx(2 * 0.05 + 0.1)
+            assert (episode["arrow_pickups"], episode["item_pickups"]) == (1, 1)
+            assert episode["r"] == pytest.approx(sum(rewards))
+        env.close()
 
     def test_kills_after_the_first_in_its_last_step_earn_nothing(self) -> None:
         """A multi-tick step can kill the respawned opponent again; one kill counts.

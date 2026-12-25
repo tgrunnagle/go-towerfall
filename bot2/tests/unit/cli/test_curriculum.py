@@ -24,7 +24,13 @@ from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorCo
 from bot.training.registry import ModelMetadata, ModelRegistry
 from bot.training.registry.storage_backend import StorageBackend
 from bot.training.self_play import SelfPlayTrainer
-from tests.unit.cli.session_runs import N_STEPS, NUM_ENVS, ROLLOUT, fake_env_factory
+from tests.unit.cli.session_runs import (
+    N_STEPS,
+    NUM_ENVS,
+    REMOVED_REWARD_OFF,
+    ROLLOUT,
+    fake_env_factory,
+)
 from tests.unit.learner_weights import (
     UpdateStart,
     record_update_starts,
@@ -603,6 +609,33 @@ class TestCurriculum:
                 ("rule_based", "http://new:2"),
             )
         ]
+
+    @pytest.mark.parametrize("reward", [0.0, 0.05])
+    def test_resume_from_before_the_pickup_reward_was_removed(
+        self, training: FakeTraining, reward: float
+    ) -> None:
+        """#506: a stopped curriculum whose record has the removed settings resumes if
+        the reward was off; otherwise it fails with the reason."""
+        training.before_step = stop_at(N_STEPS)
+        assert invoke("start", write_curriculum(("stationary", None)))[0] == 0
+        training.before_step = lambda step: None
+        curriculum = only_curriculum()
+        removed = {**REMOVED_REWARD_OFF, "arrow_pickup_reward": reward}
+        curriculum.config |= removed
+        curricula().save(curriculum)
+        run = run_of(curriculum, 0)
+        run.config_snapshot |= removed
+        tracker().save_run(run)
+
+        exit_code, output = invoke("resume", curriculum.curriculum_id)
+
+        if reward:
+            assert exit_code == 1
+            assert "trained with arrow_pickup_reward 0.05" in output
+            assert only_curriculum().state == "failed"
+        else:
+            assert exit_code == 0, output
+            assert only_curriculum().state == "completed"
 
     def test_last_step_may_register_no_model(self, training: FakeTraining) -> None:
         """A self-play step too short for a snapshot, with nothing after it."""

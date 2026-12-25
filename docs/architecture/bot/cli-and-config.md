@@ -30,8 +30,8 @@ that starts from a new network, and its learner takes `PPOConfig`'s defaults for
 the spec leaves out.
 
 `bot2/config/` also holds the YAML files the scripts and the CLI read: `training.yaml` and
-`curriculum.yaml`, `pipeline.yaml`, the [champion
-pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s config, and
+`curriculum.yaml`, `pipeline.yaml` and `mechanics.yaml`, the [champion
+pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s configs, and
 `balance.yaml`, the [balance evaluation](balance.md)'s config, which `bot model balance --config`
 reads.
 

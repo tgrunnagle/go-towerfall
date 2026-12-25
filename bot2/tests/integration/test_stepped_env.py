@@ -583,39 +583,104 @@ class TestKillCause:
 
 
 @pytest.mark.integration
-class TestPickups:
-    """What an episode says about the arrows the agent picked up."""
+class TestSelfLanding:
+    """The agent's own arrows that land beside it, and the arrows it holds (#506)."""
 
-    @requires_server
-    def test_picked_up_arrow_is_counted_and_rewarded(self, server_url: str) -> None:
-        """AC2.5 of #461: the agent shoots the floor at its feet, once, and picks
-        the arrow up."""
-        steps = 60
+    PENALTY = -0.02
+    HELD = 0.05
+    STEPS = 60
+    RELEASE = 21
+    """The step whose controls fire the shot, after the agent landed from its spawn."""
+
+    def _shoot_once(
+        self, server_url: str, aim: float, step_away: bool = False
+    ) -> tuple[list[float], list[int], list[bool], dict[str, Any]]:
+        """An episode in which the agent shoots once at an angle (radians, down is
+        pi / 2), with the lightest draw, from a
+        stand, or stepping away from the shot and then walking back for the arrow.
+
+        Returns:
+            Each step's reward, the arrows the agent held after it, whether an arrow of
+            its lay in the room after it, and the episode's info
+        """
         env = SteppedVecEnv(
             num_envs=1,
             http_url=server_url,
             seed=0,
-            reward_config=RewardConfig(timestep_penalty=0.0, arrow_pickup_reward=0.05),
-            termination_config=TerminationConfig.one_life(max_timesteps=steps),
+            reward_config=RewardConfig(
+                timestep_penalty=0.0,
+                arrows_held_reward=self.HELD,
+                arrows_held_cap=4,
+                self_landing_penalty=self.PENALTY,
+            ),
+            termination_config=TerminationConfig.one_life(max_timesteps=self.STEPS),
         )
-        down = round(math.pi / 2 / RADIANS_PER_AIM_BUCKET)
+        bucket = round(aim / RADIANS_PER_AIM_BUCKET)
+        rewards, held, lying = [], [], []
+        infos: list[dict[str, Any]] = []
         try:
             env.reset()
-            infos: list[dict[str, Any]] = []
-            for step in range(steps):
-                # The agent lands from its spawn first
-                shoot = Shoot.HOLD if 20 <= step < 25 else Shoot.RELEASE
-                wanted = Controls(shoot=shoot, aim=down)
+            for step in range(self.STEPS):
+                move = Move.NONE
+                if step_away and step == self.RELEASE:
+                    move = Move.RIGHT
+                elif step_away and step > self.RELEASE + 5 and held[-1] < 4:
+                    move = Move.LEFT
+                wanted = Controls(
+                    shoot=Shoot.HOLD if step == self.RELEASE - 1 else Shoot.RELEASE,
+                    aim=bucket,
+                    move=move,
+                )
                 action = np.array([wanted.to_action()], dtype=np.int64)
-                _, _, _, infos = env.step(action)
+                _, reward, dones, infos = env.step(action)
+                rewards.append(float(reward[0]))
+                if dones[0]:
+                    break
+                state = env.game_state(0)
+                me = state.players[env.agent_id(0)]
+                foe = state.players[env.opponent_id(0)]
+                assert abs(foe.x - me.x) > 200, "the opponent stands far away"
+                held.append(me.arrow_count)
+                lying.append(
+                    any(
+                        a.grounded and not a.destroyed and a.owner_id == me.id
+                        for a in state.arrows.values()
+                    )
+                )
         finally:
             env.close()
-
         episode = infos[0]["episode"]
         assert episode["outcome"] == "draw", episode
-        assert (episode["shots"], episode["arrow_pickups"]) == (1, 1)
-        assert episode["item_pickups"] == 0
-        assert episode["r"] == pytest.approx(0.05)
+        assert (episode["shots"], episode["arrow_pickups"]) == (1, 1), episode
+        return rewards, held, lying, episode
+
+    @requires_server
+    def test_a_shot_beside_the_agent_costs_once(self, server_url: str) -> None:
+        """AC1.3: the agent shoots the ground beside it, walks over and picks the
+        arrow up. The step it lands costs the penalty, and no other step does."""
+        rewards, held, lying, episode = self._shoot_once(
+            server_url, 7 * math.pi / 8, step_away=True
+        )
+
+        landed = lying.index(True)
+        picked_up = held.index(4, held.index(3))
+        assert picked_up > landed + 1, "the arrow lay beside the agent"
+        expected = np.zeros(self.STEPS)
+        expected[held.index(3)] -= self.HELD
+        expected[landed] += self.PENALTY
+        expected[picked_up] += self.HELD
+        assert rewards == pytest.approx(expected.tolist())
+        assert episode["r"] == pytest.approx(self.PENALTY)
+
+    @requires_server
+    def test_a_shot_at_its_feet_costs_and_does_not_pay(self, server_url: str) -> None:
+        """The arrow lands and is picked up before any step result shows it lying, and
+        costs the penalty all the same."""
+        rewards, _, lying, episode = self._shoot_once(server_url, math.pi / 2)
+
+        assert not any(lying)
+        assert min(rewards) < 0
+        assert episode["r"] == pytest.approx(self.PENALTY)
 
 
 @pytest.mark.integration

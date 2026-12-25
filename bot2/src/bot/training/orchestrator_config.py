@@ -21,7 +21,12 @@ from bot.gym.opponents import (
     TrainingOpponent,
     unknown_opponent_message,
 )
-from bot.gym.reward import RewardConfig, check_arrow_pickup_window
+from bot.gym.reward import (
+    DEFAULT_ARROWS_HELD_CAP,
+    DEFAULT_SELF_LANDING_RADIUS_PX,
+    RewardConfig,
+    check_arrow_rewards,
+)
 from bot.models import (
     DEFAULT_TICKS_PER_STEP,
     MAX_TICKS_PER_STEP,
@@ -29,6 +34,13 @@ from bot.models import (
     RoomSettings,
 )
 from bot.models.room_settings import ROOM_SETTING_FIELDS
+
+REMOVED_REWARD_KEYS = (
+    "arrow_pickup_reward",
+    "arrow_pickup_reward_limit",
+    "arrow_pickup_reward_window_sec",
+)
+"""The settings of the removed arrow pickup reward, which older records hold."""
 
 UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
 """game_config keys that stepped training does not use.
@@ -221,14 +233,15 @@ class OrchestratorConfig:
         stomp_kill_reward: Reward for killing the opponent by landing on it, in
             training and evaluation (None for the 1.0 an arrow kill earns).
             Lower it to train a bot that shoots more
-        arrow_pickup_reward: Reward for each arrow the agent picks up, in
-            training and evaluation, at most arrow_pickup_reward_limit times in
-            any arrow_pickup_reward_window_sec of sim time
         item_pickup_reward: Reward for each item the agent takes, a hot potato
             excepted, in training and evaluation
-        arrow_pickup_reward_limit: Most arrow pickups rewarded per window
-        arrow_pickup_reward_window_sec: Length of the sliding window, in seconds
-            of sim time
+        arrows_held_reward: Reward for each of the first arrows_held_cap arrows the
+            agent holds, in training and evaluation: paid when it gains one and
+            taken back when it loses one
+        arrows_held_cap: How many arrows held count
+        self_landing_penalty: Penalty (negative) for each ordinary arrow of the agent
+            that lands near it, in training and evaluation
+        self_landing_radius_px: How near that is, in px
         init_model_id: Registry model whose weights a new run's learner starts
             from, with any opponent (None for a new network). A resumed run
             keeps its checkpoint's weights
@@ -279,10 +292,11 @@ class OrchestratorConfig:
 
     # Reward
     stomp_kill_reward: float | None = None
-    arrow_pickup_reward: float = 0.0
     item_pickup_reward: float = 0.0
-    arrow_pickup_reward_limit: int = 1
-    arrow_pickup_reward_window_sec: float = 3.0
+    arrows_held_reward: float = 0.0
+    arrows_held_cap: int = DEFAULT_ARROWS_HELD_CAP
+    self_landing_penalty: float = 0.0
+    self_landing_radius_px: float = DEFAULT_SELF_LANDING_RADIUS_PX
 
     # The learner's starting weights
     init_model_id: str | None = None
@@ -317,8 +331,11 @@ class OrchestratorConfig:
                 "not use; remove one of them (init_model_id sets the model the "
                 "learner starts from)"
             )
-        check_arrow_pickup_window(
-            self.arrow_pickup_reward_limit, self.arrow_pickup_reward_window_sec
+        check_arrow_rewards(
+            self.arrows_held_reward,
+            self.arrows_held_cap,
+            self.self_landing_penalty,
+            self.self_landing_radius_px,
         )
         if self.snapshot_interval < 1:
             raise ValueError("snapshot_interval must be at least 1")
@@ -362,10 +379,11 @@ class OrchestratorConfig:
         """What the rooms' episodes are scored with, in training and evaluation."""
         return RewardConfig(
             stomp_kill_reward=self.stomp_kill_reward,
-            arrow_pickup_reward=self.arrow_pickup_reward,
             item_pickup_reward=self.item_pickup_reward,
-            arrow_pickup_reward_limit=self.arrow_pickup_reward_limit,
-            arrow_pickup_reward_window_sec=self.arrow_pickup_reward_window_sec,
+            arrows_held_reward=self.arrows_held_reward,
+            arrows_held_cap=self.arrows_held_cap,
+            self_landing_penalty=self.self_landing_penalty,
+            self_landing_radius_px=self.self_landing_radius_px,
         )
 
     @property
@@ -421,10 +439,11 @@ class OrchestratorConfig:
             "opponent": self.opponent,
             "opponent_model_id": self.opponent_model_id,
             "stomp_kill_reward": self.stomp_kill_reward,
-            "arrow_pickup_reward": self.arrow_pickup_reward,
             "item_pickup_reward": self.item_pickup_reward,
-            "arrow_pickup_reward_limit": self.arrow_pickup_reward_limit,
-            "arrow_pickup_reward_window_sec": self.arrow_pickup_reward_window_sec,
+            "arrows_held_reward": self.arrows_held_reward,
+            "arrows_held_cap": self.arrows_held_cap,
+            "self_landing_penalty": self.self_landing_penalty,
+            "self_landing_radius_px": self.self_landing_radius_px,
             "init_model_id": self.init_model_id,
             "snapshot_interval": self.snapshot_interval,
             "opponent_sampling": asdict(self.opponent_sampling),
@@ -454,6 +473,30 @@ class OrchestratorConfig:
             del data["checkpoint_dir"]
         with open(path, "w") as f:
             yaml.dump(data, f, default_flow_style=False, sort_keys=False)
+
+    @classmethod
+    def from_record(cls, data: dict[str, Any]) -> "OrchestratorConfig":
+        """The configuration a run or curriculum recorded, for resuming it.
+
+        Records from before the arrow pickup reward was removed hold its settings. They
+        are dropped if the reward was off, which trains the same.
+
+        Args:
+            data: What `to_dict` returned when the run was recorded
+
+        Raises:
+            ValueError: If it was trained with the removed reward, or a value is out of
+                range
+            TypeError: If it has a setting that does not exist
+        """
+        if data.get("arrow_pickup_reward"):
+            raise ValueError(
+                f"it trained with arrow_pickup_reward {data['arrow_pickup_reward']}, "
+                "a reward that has been removed"
+            )
+        return cls.from_dict(
+            {k: v for k, v in data.items() if k not in REMOVED_REWARD_KEYS}
+        )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "OrchestratorConfig":

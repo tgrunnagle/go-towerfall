@@ -115,10 +115,11 @@ CHANGES: dict[str, list[Change]] = {
             "stomp_kill_reward": 2.0,
             "win_reward": 2.0,
             "teammate_kill_reward": 0.1,
-            "arrow_pickup_reward": 0.1,
             "item_pickup_reward": 0.1,
-            "arrow_pickup_reward_limit": 2,
-            "arrow_pickup_reward_window_sec": 4.0,
+            "arrows_held_reward": 0.1,
+            "arrows_held_cap": 1,
+            "self_landing_penalty": -0.1,
+            "self_landing_radius_px": 40.0,
         }.items()
     ],
     "team_reward": [challenger(team_reward={"teammate_kill_reward": 0.5})],
@@ -226,6 +227,23 @@ class TestRecipe:
         ]
         del settings["network"]
         assert changed_settings(settings, spec) == []
+
+    def test_a_removed_setting_is_a_change_only_if_it_was_set(self) -> None:
+        """A recipe from before the arrow pickup reward was removed records its
+        settings, which nobody could restore, among the defaults."""
+        spec = PipelineConfig.model_validate(config_values()).recipe_spec("easy")
+        old = recipe_settings(spec)
+        for block in ("one_v_one_reward", "team_reward"):
+            old[block] |= {
+                "arrow_pickup_reward": 0.0,
+                "arrow_pickup_reward_limit": 1,
+                "arrow_pickup_reward_window_sec": 3.0,
+            }
+        assert changed_settings(old, spec) == []
+        old["team_reward"]["arrow_pickup_reward"] = 0.05
+        assert changed_settings(old, spec) == [
+            "team_reward.arrow_pickup_reward: 0.05 -> no such setting"
+        ]
 
     @pytest.mark.parametrize(
         ("recorded", "was"), [(True, "null"), (False, "not recorded")]

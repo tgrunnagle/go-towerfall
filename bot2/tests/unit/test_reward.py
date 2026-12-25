@@ -9,12 +9,24 @@ Tests cover:
 - Edge cases (multiple kills/deaths in one step, None stats)
 """
 
+import dataclasses
+import json
+import random
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from bot.gym.reward import RewardConfig, StandardRewardFunction
 from bot.models import PlayerStatsDTO
+from bot.training.lineups.spec import LineupSpecError, load_spec
+from bot.training.orchestrator_config import OrchestratorConfig
+from tests.unit.training.lineup_specs import spec_values
+
+ARROWS_HELD = RewardConfig(
+    death_penalty=0.0, timestep_penalty=0.0, arrows_held_reward=0.05
+)
+"""0.05 for each of the first two arrows held, and nothing for anything else."""
 
 
 def make_player_stats(**overrides: Any) -> PlayerStatsDTO:
@@ -341,90 +353,148 @@ class TestStandardRewardFunctionCustomConfig:
 
         assert reward == pytest.approx(0.199)
 
-    def test_pickups_earn_their_rewards(self) -> None:
-        """AC2.1 of #461: each new pickup pays once, on top of the penalty."""
-        reward_fn = StandardRewardFunction(
-            RewardConfig(arrow_pickup_reward=0.05, item_pickup_reward=0.1)
-        )
-        reward_fn.reset(make_player_stats(arrowPickups=2, itemPickups=1))
-        picked_up = make_player_stats(arrowPickups=3, itemPickups=2)
 
-        assert reward_fn.calculate(picked_up, 80) == pytest.approx(0.15 - 0.001)
-        assert reward_fn.calculate(picked_up, 10_000) == pytest.approx(-0.001)
-        three_items = make_player_stats(arrowPickups=3, itemPickups=5)
-        assert reward_fn.calculate(three_items, 10_080) == pytest.approx(0.3 - 0.001)
+class TestStandardRewardFunction:
+    """The rewards for items and arrows, and the defaults."""
 
-    def test_pickups_earn_nothing_by_default(self) -> None:
-        reward_fn = StandardRewardFunction()
-        reward_fn.reset(make_player_stats())
+    def test_item_pickups_earn_their_reward(self) -> None:
+        """AC2.1 of #461: each new item pays once, on top of the penalty."""
+        reward_fn = StandardRewardFunction(RewardConfig(item_pickup_reward=0.1))
+        reward_fn.reset(make_player_stats(itemPickups=1))
 
-        reward = reward_fn.calculate(make_player_stats(arrowPickups=1, itemPickups=1))
+        rewards = [
+            reward_fn.calculate(make_player_stats(itemPickups=items))
+            for items in (2, 2, 5)
+        ]
 
-        assert reward == -0.001
+        assert rewards == pytest.approx([0.1 - 0.001, -0.001, 0.3 - 0.001])
 
-    @pytest.mark.parametrize(
-        ("limit", "window_sec", "pickups", "rewarded"),
-        [
-            # AC2.6 of #461
-            (1, 3.0, {0: 1, 1000: 1, 2900: 1, 3100: 1}, {0: 1, 3100: 1}),
-            (1, 3.0, {0: 2}, {0: 1}),
-            # A rewarded pickup leaves the window exactly its length later
-            (1, 3.0, {0: 1, 2980: 1, 3000: 1}, {0: 1, 3000: 1}),
-            (1, 0.28, {0: 1, 280: 1}, {0: 1, 280: 1}),
-            # The window slides over each rewarded pickup by itself
-            (2, 3.0, {0: 1, 2000: 1, 2500: 1, 3000: 2}, {0: 1, 2000: 1, 3000: 1}),
-            (2, 3.0, {0: 3, 3000: 1}, {0: 2, 3000: 1}),
-        ],
-    )
-    def test_arrow_pickup_window(
-        self,
-        limit: int,
-        window_sec: float,
-        pickups: dict[int, int],
-        rewarded: dict[int, int],
-    ) -> None:
-        """Pickups past the limit in a sliding window of sim time earn nothing, and
-        each episode starts with an empty window."""
-        reward_fn = StandardRewardFunction(
-            RewardConfig(
-                timestep_penalty=0.0,
-                arrow_pickup_reward=1.0,
-                arrow_pickup_reward_limit=limit,
-                arrow_pickup_reward_window_sec=window_sec,
-            )
-        )
-        # The rooms' clock goes on over a reset
-        for episode_start_ms in (1000, 1000 + max(pickups)):
-            reward_fn.reset(make_player_stats())
-            total = 0
-            earned = {}
-            for at_ms, count in pickups.items():
-                total += count
+    def test_arrows_held(self) -> None:
+        """AC1.1 of #506: only the first two arrows held pay, and losing one takes
+        its reward back. A caught arrow counts as a picked-up one."""
+        reward_fn = StandardRewardFunction(ARROWS_HELD)
+        reward_fn.reset(make_player_stats(), 4)
+
+        lost = [reward_fn.calculate(make_player_stats(), n) for n in (3, 2, 1, 0)]
+        gained = [
+            reward_fn.calculate(make_player_stats(arrowPickups=1), 1),
+            reward_fn.calculate(make_player_stats(arrowPickups=1, catches=1), 2),
+            reward_fn.calculate(make_player_stats(arrowPickups=2, catches=1), 3),
+        ]
+
+        assert lost == pytest.approx([0, 0, -0.05, -0.05])
+        assert gained == pytest.approx([0.05, 0.05, 0])
+
+    def test_arrows_held_change_by_several_in_a_step(self) -> None:
+        reward_fn = StandardRewardFunction(ARROWS_HELD)
+        reward_fn.reset(make_player_stats(), 4)
+
+        rewards = [reward_fn.calculate(make_player_stats(), n) for n in (0, 3)]
+
+        assert rewards == pytest.approx([-0.1, 0.1])
+
+    def test_a_respawns_arrows_earn_nothing(self) -> None:
+        """The count starts again from what the player holds after a death, whether it
+        respawns in the same step or lies dead for some."""
+        reward_fn = StandardRewardFunction(ARROWS_HELD)
+        reward_fn.reset(make_player_stats(), 0)
+        assert reward_fn.calculate(make_player_stats(deaths=1), 4) == 0
+        assert reward_fn.calculate(make_player_stats(deaths=1), 1) == -0.05
+
+        reward_fn.reset(make_player_stats(), 0)
+        dead = make_player_stats(deaths=1)
+        assert [reward_fn.calculate(dead, n) for n in (None, None, 4, 3)] == [0] * 4
+        assert reward_fn.calculate(dead, 1) == -0.05
+
+    @pytest.mark.parametrize("cap", [1, 2, 4])
+    def test_arrows_held_never_profits(self, cap: int) -> None:
+        """AC1.2 of #506: whatever an episode that starts with 4 arrows does, the
+        arrows-held rewards sum to 0 or less."""
+        rng = random.Random(506)  # noqa: S311  a test's game, not a secret
+        config = dataclasses.replace(ARROWS_HELD, arrows_held_cap=cap)
+        paid = 0
+        for _ in range(500):
+            reward_fn = StandardRewardFunction(config)
+            reward_fn.reset(make_player_stats(), 4)
+            held, dead, deaths, total = 4, False, 0, 0.0
+            for _ in range(rng.randint(1, 120)):
+                event = rng.choice(["shoot", "take", "take two", "die", "respawn"])
+                if event == "respawn" and dead:
+                    held, dead = 4, False
+                elif not dead and event == "shoot":
+                    held = max(0, held - 1)
+                elif not dead and event.startswith("take"):
+                    held = min(4, held + (2 if event == "take two" else 1))
+                elif not dead and event == "die" and rng.random() < 0.3:
+                    # The rooms respawn at once, or keep the dead for a while
+                    deaths += 1
+                    held, dead = 4, rng.random() < 0.5
                 reward = reward_fn.calculate(
-                    make_player_stats(arrowPickups=total), episode_start_ms + at_ms
+                    make_player_stats(deaths=deaths), None if dead else held
                 )
-                if reward:
-                    earned[at_ms] = reward
-            assert earned == rewarded
+                paid += reward > 0
+                total += reward
+                assert total <= 1e-9
+        assert paid > 100, "the sequences must earn the reward too"
 
-    def test_rewarded_arrow_pickup_needs_the_sim_time(self) -> None:
-        reward_fn = StandardRewardFunction(RewardConfig(arrow_pickup_reward=1.0))
-        reward_fn.reset(make_player_stats())
+    def test_self_landings_cost(self) -> None:
+        reward_fn = StandardRewardFunction(
+            RewardConfig(timestep_penalty=0.0, self_landing_penalty=-0.02)
+        )
+        reward_fn.reset(make_player_stats(), 4)
 
-        with pytest.raises(ValueError, match="sim time"):
-            reward_fn.calculate(make_player_stats(arrowPickups=1))
+        rewards = [reward_fn.calculate(make_player_stats(), 4, n) for n in (0, 1, 2)]
+
+        assert rewards == pytest.approx([0, -0.02, -0.04])
+
+    def test_defaults_unchanged(self, tmp_path: Path) -> None:
+        """AC1.5 of #506: by default a step pays its kills, deaths and time and nothing
+        for arrows or items, and a config with a removed key is refused naming it."""
+        reward_fn = StandardRewardFunction()
+        reward_fn.reset(make_player_stats(), 4)
+        steps = [
+            # (kills, deaths, arrow pickups, items, arrows held, self-landings), reward
+            ((0, 0, 0, 0, 0, 1), -0.001),
+            ((0, 0, 3, 1, 3, 0), -0.001),
+            ((2, 0, 3, 1, 2, 2), 1.999),
+            ((2, 1, 3, 1, 4, 0), -1.001),
+            ((3, 2, 4, 2, None, 0), -0.001),
+        ]
+        for (kills, deaths, arrows, items, held, landings), expected in steps:
+            current = make_player_stats(
+                kills=kills, deaths=deaths, arrowPickups=arrows, itemPickups=items
+            )
+            assert reward_fn.calculate(current, held, landings) == expected
+
+        for name in (
+            "arrow_pickup_reward",
+            "arrow_pickup_reward_limit",
+            "arrow_pickup_reward_window_sec",
+        ):
+            with pytest.raises(TypeError, match=name):
+                OrchestratorConfig.from_dict({name: 1})
+            for block in ("one_v_one_reward", "free_for_all_reward", "team_reward"):
+                path = tmp_path / "spec.yaml"
+                path.write_text(json.dumps(spec_values(**{block: {name: 1}})))
+                with pytest.raises(LineupSpecError, match=rf"{block}\.{name}"):
+                    load_spec(path)
 
     @pytest.mark.parametrize(
         ("field", "value"),
         [
-            ("arrow_pickup_reward_limit", 0),
-            ("arrow_pickup_reward_window_sec", 0.0),
-            ("arrow_pickup_reward_window_sec", float("nan")),
+            ("arrows_held_reward", -0.05),
+            ("arrows_held_reward", float("nan")),
+            ("arrows_held_reward", float("inf")),
+            ("arrows_held_cap", 0),
+            ("self_landing_penalty", 0.02),
+            ("self_landing_penalty", float("nan")),
+            ("self_landing_penalty", float("-inf")),
+            ("self_landing_radius_px", 0.0),
+            ("self_landing_radius_px", float("nan")),
+            ("self_landing_radius_px", float("inf")),
         ],
     )
-    def test_invalid_arrow_pickup_window_is_refused(
-        self, field: str, value: Any
-    ) -> None:
+    def test_invalid_arrow_rewards_are_refused(self, field: str, value: Any) -> None:
         with pytest.raises(ValueError, match=field):
             RewardConfig(**{field: value})
 
