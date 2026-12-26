@@ -1,0 +1,198 @@
+{
+  "model_id": "ppo_gen_006",
+  "seed": 0,
+  "settings": {
+    "episodes": 1792,
+    "num_envs": 48,
+    "item_drop_interval_sec": null,
+    "ticks_per_step": 4,
+    "max_episode_steps": 1500,
+    "match_format": "first to 5",
+    "kill_target": 5,
+    "maps": [
+      "cloud_castle",
+      "default",
+      "foundry",
+      "hourglass",
+      "keep",
+      "sky_islands",
+      "switchback",
+      "tower_1"
+    ]
+  },
+  "groups": [
+    {
+      "group": "nothing",
+      "matches": 1792,
+      "wins": 849,
+      "losses": 783,
+      "draws": 160,
+      "decisive_win_rate": 0.5202205882352942,
+      "interval": [
+        0.495963209809469,
+        0.5443829983417664
+      ],
+      "difference": null,
+      "difference_interval": null,
+      "median_match_sec": 42.64,
+      "step_limit_share": 0.21372767857142858,
+      "item_pickups_per_min": 0.4062340435768461,
+      "item_in_room_share": 0.28893667972518977,
+      "item_held_share": 0.010015925973286214
+    },
+    {
+      "group": "items",
+      "matches": 1792,
+      "wins": 834,
+      "losses": 799,
+      "draws": 159,
+      "decisive_win_rate": 0.5107164727495407,
+      "interval": [
+        0.48647460663124104,
+        0.5349080384694133
+      ],
+      "difference": -0.009504115485753473,
+      "difference_interval": [
+        -0.04373115355583655,
+        0.024754493068485872
+      ],
+      "median_match_sec": 43.28,
+      "step_limit_share": 0.22265625,
+      "item_pickups_per_min": 0.3937740655863569,
+      "item_in_room_share": 0.29067770814890204,
+      "item_held_share": 0.011875634618020945
+    },
+    {
+      "group": "powers",
+      "matches": 1792,
+      "wins": 824,
+      "losses": 809,
+      "draws": 159,
+      "decisive_win_rate": 0.5045927740355175,
+      "interval": [
+        0.4803607478666192,
+        0.528803242890804
+      ],
+      "difference": -0.015627814199776657,
+      "difference_interval": [
+        -0.04984788366790492,
+        0.018644145334024254
+      ],
+      "median_match_sec": 43.6,
+      "step_limit_share": 0.20368303571428573,
+      "item_pickups_per_min": 0.3991201825083681,
+      "item_in_room_share": 0.2866820422798237,
+      "item_held_share": 0.010420557257040412
+    },
+    {
+      "group": "hazards",
+      "matches": 1792,
+      "wins": 809,
+      "losses": 819,
+      "draws": 164,
+      "decisive_win_rate": 0.49692874692874694,
+      "interval": [
+        0.4726770860234558,
+        0.52119486768507
+      ],
+      "difference": -0.023291841306547212,
+      "difference_interval": [
+        -0.05752581739490975,
+        0.011019454568924142
+      ],
+      "median_match_sec": 41.92,
+      "step_limit_share": 0.21428571428571427,
+      "item_pickups_per_min": 0.42960160165792227,
+      "item_in_room_share": 0.2889238520682906,
+      "item_held_share": 0.016084623381001882
+    },
+    {
+      "group": "room_effects",
+      "matches": 1792,
+      "wins": 819,
+      "losses": 815,
+      "draws": 158,
+      "decisive_win_rate": 0.5012239902080783,
+      "interval": [
+        0.47700632049305564,
+        0.525435918331989
+      ],
+      "difference": -0.018996598027215872,
+      "difference_interval": [
+        -0.05320650285870111,
+        0.01527639238172139
+      ],
+      "median_match_sec": 42.52,
+      "step_limit_share": 0.21037946428571427,
+      "item_pickups_per_min": 0.41466527006315046,
+      "item_in_room_share": 0.29410161246356753,
+      "item_held_share": 0.009675713330490962
+    },
+    {
+      "group": "mechanics",
+      "matches": 1792,
+      "wins": 838,
+      "losses": 797,
+      "draws": 157,
+      "decisive_win_rate": 0.5125382262996941,
+      "interval": [
+        0.48830894873898356,
+        0.5367087244345419
+      ],
+      "difference": -0.007682361935600013,
+      "difference_interval": [
+        -0.041900485105454105,
+        0.02656137308528176
+      ],
+      "median_match_sec": 43.28,
+      "step_limit_share": 0.21595982142857142,
+      "item_pickups_per_min": 0.41951987893689136,
+      "item_in_room_share": 0.293145852022355,
+      "item_held_share": 0.01174771617258109
+    },
+    {
+      "group": "arrows",
+      "matches": 1792,
+      "wins": 734,
+      "losses": 904,
+      "draws": 154,
+      "decisive_win_rate": 0.4481074481074481,
+      "interval": [
+        0.4241738070276035,
+        0.47228391787227314
+      ],
+      "difference": -0.07211314012784603,
+      "difference_interval": [
+        -0.10612256878361999,
+        -0.03786518984781927
+      ],
+      "median_match_sec": 45.76,
+      "step_limit_share": 0.21875,
+      "item_pickups_per_min": 0.4226644044628565,
+      "item_in_room_share": 0.2891145846198065,
+      "item_held_share": 0.008690009184014875
+    },
+    {
+      "group": "terrain",
+      "matches": 1792,
+      "wins": 304,
+      "losses": 1228,
+      "draws": 260,
+      "decisive_win_rate": 0.19843342036553524,
+      "interval": [
+        0.1792276143251965,
+        0.21914778784066283
+      ],
+      "difference": -0.3217871678697589,
+      "difference_interval": [
+        -0.3526527643780473,
+        -0.28988880697161384
+      ],
+      "median_match_sec": 63.28,
+      "step_limit_share": 0.2924107142857143,
+      "item_pickups_per_min": 0.41493231826339116,
+      "item_in_room_share": 0.29371777234996305,
+      "item_held_share": 0.023017677831120097
+    }
+  ]
+}
