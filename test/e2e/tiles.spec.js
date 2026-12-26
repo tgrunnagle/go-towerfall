@@ -5,6 +5,8 @@ const MAP_TYPE = 'foundry';
 const FLOOR_Y = 480;
 // How far a jump lifts a player, and a throw of a jump pad: about 257 px
 const JUMP_RISE_PX = 200;
+// Half of a player's width
+const PLAYER_RADIUS = 20;
 // How close to the centre of a cell a player lets go of its key to fall onto it
 const OVER_CELL_PX = 6;
 // The middle of the map, which is 800 px wide
@@ -222,6 +224,52 @@ const watchCrumble = (page, name, floorY) => page.evaluate(([name, floorY]) => {
   };
 }, [name, floorY]);
 
+// Walks the player named, from wherever it is, onto the floor between left and right and lets it
+// stand still there, until the first crumbling platform goes. The page itself presses the keys, on
+// every update: the platform goes 0.5 s after the player steps on it, which is time enough to walk
+// across it, so on a busy machine a key that the test lets go once it has read the position comes up
+// too late. Above the floor the player walks off what it stands on, the same way until it is down,
+// and lets go as it falls, so that it comes straight down
+const walkOntoCrumble = (page, name, floorY, left, right) => page.evaluate(([name, floorY, left, right]) => {
+  const manager = window.gameInstance.gameStateManager;
+  const handle = manager.handleGameStateUpdate;
+  let held = null;
+  const hold = (key) => {
+    if (key === held) return;
+    const send = (type, key) => document.body.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+    if (held) send('keyup', held);
+    if (key) send('keydown', key);
+    held = key;
+  };
+  let lastY = null;
+  let off = null;
+  let done = false;
+  manager.handleGameStateUpdate = (payload) => {
+    handle(payload);
+    if (done) return;
+    const objects = Object.values(manager.gameObjects).map(object => object.serverState);
+    const player = objects.find(({ objectType, name: playerName }) => objectType === 'player' && playerName === name);
+    done = objects.some(({ objectType, gone }) => objectType === 'crumble' && gone);
+    if (done || !player || player.dead) {
+      lastY = null;
+      off = null;
+      hold(null);
+      return;
+    }
+    const { x, y } = player;
+    const standing = lastY !== null && Math.abs(y - lastY) < 0.5;
+    lastY = y;
+    const towards = x < (left + right) / 2 ? 'd' : 'a';
+    if (Math.abs(y - floorY) >= 2) {
+      off ??= towards;
+      hold(standing ? off : null);
+    } else {
+      off = null;
+      hold(x > left && x < right ? null : towards);
+    }
+  };
+}, [name, floorY, left, right]);
+
 // Polls the page's window.crumbleGone until it equals expected. When it does not in time, the
 // error says how each value came about, one record of window.crumbleRecords per line
 async function expectCrumbleGone(page, expected, timeout) {
@@ -236,44 +284,21 @@ async function expectCrumbleGone(page, expected, timeout) {
 
 test('on the Foundry a player that stands still on the crumbling platform falls through, and both browsers see it go and come back', async ({ newPlayerPage }) => {
   test.setTimeout(90_000);
-  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: MAP_TYPE });
+  // In free play, as a new round puts the platform back: Alice can land on Bob, which kills him
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: MAP_TYPE, firstTo: 'Free play (no rounds)' });
   await expect.poll(async () => (await heldCrumbles(bob)).length).toBeGreaterThanOrEqual(1);
   const [crumble] = await heldCrumbles(alice);
   expect(crumble.gone).toBe(false);
-  const middle = (crumble.left + crumble.right) / 2;
   for (const page of [alice, bob]) await watchCrumble(page, 'Alice', FLOOR_Y);
+
+  // Alice walks onto the platform and stands still there, where she fits through the hole it leaves
   await alice.bringToFront();
+  await walkOntoCrumble(alice, 'Alice', FLOOR_Y, crumble.left + PLAYER_RADIUS, crumble.right - PLAYER_RADIUS);
 
-  // Alice comes down to the floor, walks to the middle of the platform and stands still there.
-  // Above the floor she walks off what she stands on, the same way until she is down, and lets
-  // go as she falls, so that she comes straight down
-  const held = { key: null };
-  const deadline = Date.now() + 30_000;
-  let lastY = null;
-  let off = null;
-  while (!await bob.evaluate(() => window.crumbleGone.includes(true)) && Date.now() < deadline) {
-    const { x, y, dead } = await ownState(alice, 'Alice');
-    const standing = lastY !== null && Math.abs(y - lastY) < 0.5;
-    lastY = y;
-    let key = null;
-    if (!dead && Math.abs(y - FLOOR_Y) >= 2) {
-      off ??= x < middle ? 'd' : 'a';
-      key = standing ? off : null;
-    } else {
-      off = null;
-      if (!dead && Math.abs(middle - x) >= OVER_CELL_PX) key = x < middle ? 'd' : 'a';
-    }
-    await steer(alice, held, key);
-    await alice.waitForTimeout(30);
-  }
-  await steer(alice, held, null);
-
-  // Both see it go, and Alice fall through it, and 5 s later both see it back
+  // Both see it go, and Alice fall through it, and 5 s later both see it back. On a busy machine it
+  // can be back before the test looks, so only the whole record is checked
   for (const page of [alice, bob]) {
-    await expectCrumbleGone(page, [false, true], 5_000);
-    await expect.poll(() => page.evaluate(() => window.fellThrough), { timeout: 5_000 }).toBe(true);
-  }
-  for (const page of [alice, bob]) {
+    await expect.poll(() => page.evaluate(() => window.fellThrough), { timeout: 30_000 }).toBe(true);
     await expectCrumbleGone(page, [false, true, false], 15_000);
   }
 });
