@@ -75,7 +75,10 @@ the index replaces the file whole.
   training the loaded model. Without one the model is for inference, and its learning-rate schedules
   are replaced (`_INFERENCE_SCHEDULES`) instead of unpickled: the lineup trainer saves its
   `LearningRate` schedule in its checkpoints, and the Bot Service's image, which has no training
-  dependencies, cannot import it.
+  dependencies, cannot import it. An archive of a [slot
+  network](training.md#network-kinds-slot_networkpy) names the class `bot.slot_network.SlotExtractor`,
+  which loading imports: a registered or shipped slot model needs that module, under that name and
+  with that shape, for as long as it is to load. The module needs no training dependencies.
 - **Native model** (`format: native`): a checkpoint of the in-repo network this project used before
   SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed
   parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`);
@@ -161,9 +164,9 @@ checkout had uncommitted changes.
 the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is the total number of
 logits, the sum of `action_dims`. For an SB3 model `observation_size` is read from its observation
 space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults (256, 128 and 128)
-and do not describe its network. Its layers are in its `hyperparameters` (`network.hidden_sizes`),
-from which `bot model show` prints `Hidden Sizes` (`unknown` if they are not recorded); for a native
-model it prints the three fields.
+and do not describe its network. Its network is in its `hyperparameters` (`network`), from which
+`bot model show` prints `Network`, the kind (`mlp` for a model recorded before there were kinds), and
+`Hidden Sizes` (each `unknown` if not recorded); for a native model it prints the three fields.
 
 ## Metrics Logging (`training/metrics/`)
 

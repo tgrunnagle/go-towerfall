@@ -123,6 +123,7 @@ module's `initGame()`.
 | Change the lineup trainer | [bot/lineups.md](bot/lineups.md) | `bot2/src/bot/training/lineups/` |
 | Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md), [bot/champion-gate.md](bot/champion-gate.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py`, `recipe.py` |
 | See or change which inputs a model uses (the hiding test) | [bot/hiding-test.md](bot/hiding-test.md) | `bot2/src/bot/training/hiding_test.py`, `bot2/src/bot/observation/input_groups.py` |
+| Change or add a network kind | [bot/training.md](bot/training.md#network-kinds-slot_networkpy) | `bot2/src/bot/slot_network.py`, `bot2/src/bot/config/ppo_config.py`, `bot2/src/bot/training/lineups/numpy_policy.py` |
 | Change the balance evaluation | [bot/balance.md](bot/balance.md) | `bot2/src/bot/training/balance.py`, `bot2/config/balance.yaml` |
 | Change the model registry | [bot/registry.md](bot/registry.md) | `bot2/src/bot/training/registry/` |
 | Change training metrics or the dashboard | [bot/registry.md](bot/registry.md#metrics-logging-trainingmetrics), [bot/cli-and-config.md](bot/cli-and-config.md#dashboard-dashboard) | `bot2/src/bot/training/metrics/`, `bot2/src/bot/dashboard/` |
@@ -194,6 +195,9 @@ Each term links to the section that defines it.
 - **Arrows-held reward** and **self-landing**: a reward for the change in the arrows a bot holds, and
   an ordinary arrow that comes to rest beside its shooter, which can cost a penalty
   ([reward function](bot/gym.md#reward-function-gymrewardpy)).
+- **Slot network**: a policy network with one shared encoder per kind of observation slot (players,
+  arrows, items) and a small convolution over the two map patches, chosen with `network.kind: slots`
+  ([network kinds](bot/training.md#network-kinds-slot_networkpy)).
 - **Seat**, **lineup** and **lineup spec**: one opponent player in a room, the seats of one
   worker's rooms, and the YAML file a lineup trainer run reads
   ([lineup trainer](bot/lineups.md#lineup-trainer-traininglineups)).

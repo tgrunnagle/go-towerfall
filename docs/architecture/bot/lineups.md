@@ -63,9 +63,9 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `uses_pool`, `uses_latest`, the models sent to workers) takes the teammate seat too, so a teammate
   seat's `latest` or `pool` sends those weights to its worker. Its rooms reward with `team_reward`.
 - **Lineup spec**: a YAML file naming a run's starting model (`init_model_id`, a registry ID in the
-  run's registry) or a new network (`network`, the hidden sizes and activation as
-  `PPOConfig.network` takes them), lineups (lists of seats, kill-target lineups or team lineups), the
-  `kill_target` block of its kill-target lineups, if any, rooms per worker
+  run's registry) or a new network (`network`, the kind, hidden sizes and activation
+  as `PPOConfig.network` takes them), lineups (lists of seats, kill-target lineups or team lineups),
+  the `kill_target` block of its kill-target lineups, if any, rooms per worker
   (default 16), room settings (the fields of [Room
   settings](gym.md#stepped-vector-environment-gymstepped_envpy), flat, which every worker's rooms
   and every evaluation are created with) or `scenarios` (a
@@ -93,8 +93,8 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `4 × decision_steps`, and a gate's `previous` that names more than 3 champions, an empty name or
   one twice. `check_spec` then refuses, naming the field, a model the run's registry does not hold or
   that is not an SB3 model,
-  a model whose observation size, action dims or activation differ from the learner's (the starting
-  model's; for a new network the current observation's and controls' and the network's activation),
+  a model whose observation size or action dims differ from the learner's (the starting model's; for a
+  new network the current observation's and controls'),
   a model whose `decision_ticks` is not a multiple of the rooms' 4 ticks per step (naming the model
   and both values), a previous champion whose `decision_ticks` is not a multiple of the gate's
   `ticks_per_step`, `network` with `--init-model-id`, and a stop step not above the starting model's
@@ -123,20 +123,21 @@ checkpoint's, so a resumed run continues on them.
 **Workers.** One worker process per lineup steps its rooms (`rooms_per_worker`, seeded with the
 spec's seed plus the worker's index) on the parent's commands, through `LineupVecEnv`, whose envs
 are every worker's rooms in the order of the lineups. A worker's frozen policies run in numpy
-(`NumpyPolicy`, a copy of an SB3 actor of any `hidden_sizes` and activation in
-`ACTIVATION_FUNCTIONS`), and its entry module imports neither torch nor Stable-Baselines3:
-`run_worker` replaces both with stubs before it imports the environment, which needs only SB3's
-`VecEnv` base class. A worker's error reaches the parent as `WorkerError`, with the worker's
-traceback, and so does a worker that sends no reply to a step or reset within 600 seconds
-(`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50 rollouts the run logs
-its step rate and each lineup's win rate, and mean kills, deaths and episode length, over its last
-3,000 episodes (a team
-lineup labelled `2v2: <opponent seats> with <teammate seat>`, a kill-target one
-`first to <kills>: <seats>`), and with
-`scenarios`, how many scenarios its episodes have played, on how many maps, and its episodes by map
-(also when it stops). `LineupRunResult.scenarios` counts the training episodes of each scenario. An
-evaluation's rooms draw from a deck of their own, seeded with the evaluation seed, so every
-evaluation of a run deals its rooms the same cards.
+(`NumpyPolicy`, a copy of an SB3 actor of either
+[network kind](training.md#network-kinds-slot_networkpy), any `hidden_sizes` and activation in
+`ACTIVATION_FUNCTIONS`; for a slot network `PolicyWeights.slots` holds the encoders). Each copy
+carries its own kind and activation, so a run may mix them. The worker's entry module imports
+neither torch nor Stable-Baselines3: `run_worker` replaces both with stubs before it imports the
+environment, which needs only SB3's `VecEnv` base class. A worker's error reaches the parent as
+`WorkerError`, with the worker's traceback, and so does a worker that sends no reply to a step or
+reset within 600 seconds (`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50
+rollouts the run logs its step rate and each lineup's win rate, and mean kills, deaths and episode
+length, over its last 3,000 episodes (a team lineup labelled `2v2: <opponent seats> with <teammate
+seat>`, a kill-target one `first to <kills>: <seats>`), and with `scenarios`, how many scenarios its
+episodes have played, on how many maps, and its episodes by map (also when it stops).
+`LineupRunResult.scenarios` counts the training episodes of each scenario. An evaluation's rooms
+draw from a deck of their own, seeded with the evaluation seed, so every evaluation of a run deals
+its rooms the same cards.
 
 **Draws by step count.** The parent owns the pool, and workers never read the registry or a weights
 file during a run: the parent sends each worker the weights and `decision_ticks` of every model its
@@ -148,7 +149,7 @@ episode number and the snapshots registered, so two seats of one room draw indep
 runs with the same seed draw and train alike. (`train_free_for_all.py` reloads its self-play weights
 by file time, so its runs do not repeat.)
 
-**A new network.** Without `init_model_id` the learner is a new `MlpPolicy` of the spec's `network`,
+**A new network.** Without `init_model_id` the learner is a new network, the spec's `network`,
 at step 0, built with `PPOConfig`'s defaults for every PPO setting the spec leaves out, the
 schedules' start values and the spec's seed. Its step base is 0: the schedules run from 0 to the
 planned steps, and `--stop-after` counts from 0. On resume, the run's snapshots are every model in
