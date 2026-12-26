@@ -313,11 +313,12 @@ network:
   activation: relu
 ```
 
-`mlp` with `[256, 256]` and `tanh` stays the default because neither candidate for its place won
-more one-life matches than it lost against all three models of it, in equal runs of three seeds and
-20 million decisions. Of the 9 pairings of models, `slots` was ahead in 5 (50.3% of the decisive
-matches) and `[512, 512]` in 6 (50.8%). Both did better in matches to 5 kills (55.1% and 54.8%) and
-against the rule-based bot, where `slots` was the best of the three.
+`config/pipeline.yaml` and `config/mechanics.yaml` train an `mlp` with `[256, 256]` and `tanh`, as
+the shipped models are (`hidden_sizes` left out is `[64, 64]`), because neither candidate for its
+place won more one-life matches than it lost against all three models of it, in equal runs of three
+seeds and 20 million decisions. Of the 9 pairings of models, `slots` was ahead in 5 (50.3% of the
+decisive matches) and `[512, 512]` in 6 (50.8%). Both did better in matches to 5 kills (55.1% and
+54.8%) and against the rule-based bot, where `slots` was the best of the three.
 `config/network_base.yaml` is the spec to repeat the comparison with.
 
 A run's models may have different kinds, sizes and activations: each plays with its own.

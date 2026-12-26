@@ -153,7 +153,8 @@ its `sections()`. A model saved with it needs the module to load
 ([model formats](registry.md#model-registry-trainingregistry)), and `numpy_policy.py` repeats its
 forward pass, so the two change together.
 
-256 × 2 with tanh is the default because no candidate met the rule for replacing it: win more
+The pipeline configs (`config/pipeline.yaml`, `config/mechanics.yaml`) train an `mlp` of 256 × 2
+with tanh, as the shipped models are, because no candidate met the rule for replacing it: win more
 one-life matches than it loses in every pairing of its models with the 256 × 2 ones, after equal
 runs of `config/network_base.yaml` (three seeds a network, 20 million decisions each). Slots was
 ahead in 5 of the 9 pairings (50.3% of the decisive matches) and 512 × 2 with tanh in 6 (50.8%).
