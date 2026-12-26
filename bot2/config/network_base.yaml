@@ -1,0 +1,73 @@
+# The lineup spec that networks and hyperparameters are compared with, in equal runs.
+#
+# A new hard bot, deciding every 240 ms, trained as champion 0 of config/mechanics.yaml
+# is (its lineups, rewards, PPO settings and schedules), but without a gate, so that
+# every run trains for the same number of decisions. A run to compare is a copy of this
+# file that changes the setting on trial (network, ppo.gamma or learning_rate.start) and
+# seed, and nothing else: train three seeds of each. A run's seed and the next three seed
+# its workers, so keep the seeds of two runs at least 4 apart.
+#
+#   uv run python scripts/train_lineups.py <copy>.yaml \
+#       --url http://localhost:<backend port> --registry <empty dir> --out <dir>
+#
+# The final model is the checkpoint of the stop step in --out; the snapshots before it
+# only show how the run went.
+
+network:
+  hidden_sizes: [256, 256]
+  activation: tanh
+
+lineups:
+  - {seats: [[stationary]], kill_target: true}
+  - {seats: [[rule_based]], kill_target: true}
+  - {seats: [[rule_based_varied]], kill_target: true}
+  - [[rule_based_varied], [rule_based_varied]]
+
+decision_steps: 3              # 12 ticks, 240 ms
+planned_steps: 20000000
+stop_step: 20000000
+seed: 0
+
+rooms_per_worker: 30
+learning_rate:
+  start: 3.0e-4
+  floor: 0.1
+entropy:
+  start: 0.01
+  end: 0.003
+ppo:
+  n_steps: 256
+  batch_size: 4096
+  n_epochs: 4
+  gamma: 0.995
+  gae_lambda: 0.975
+
+free_for_all_reward:
+  kill_reward: 0.3
+  win_reward: 1.0
+kill_target:
+  kills: 5
+  max_episode_steps: 1500      # 120 s
+  reward:
+    kill_reward: 1.0
+    death_penalty: -1.0
+    win_reward: 1.0
+    timestep_penalty: -0.002
+    item_pickup_reward: 0.02
+    arrows_held_reward: 0.05
+    arrows_held_cap: 2
+    self_landing_penalty: -0.02
+    self_landing_radius_px: 60
+max_episode_steps: 750
+
+scenarios:
+  item_drops: either
+  sudden_death: either         # off in the kill-target rooms
+  jump_pads: either
+  spikes: either
+  crumbling_platforms: either
+scenario_episodes: 20
+item_drop_interval_sec: 3
+
+snapshot_interval: 5000000     # each plays 200 matches against the rule-based bot
+checkpoint_interval: 2000000

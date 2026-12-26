@@ -1,7 +1,7 @@
 # Training orchestration, self-play and opponents
 
-> **Covers**: The training orchestrator and its configuration, self-play and the opponent pool,
-> opponents and curricula.
+> **Covers**: The training orchestrator and its configuration, network kinds, self-play and the
+> opponent pool, opponents and curricula.
 >
 > **Code**: [`bot2/src/bot/training/`](../../../bot2/src/bot/training/),
 > [`bot2/src/bot/gym/`](../../../bot2/src/bot/gym/)
@@ -127,6 +127,40 @@ from, with any opponent (unset: a new network; see [Main
 Orchestrator](#main-orchestrator-trainingorchestratorpy)). `snapshot_interval` (default 500,000) and
 `opponent_sampling` (`latest` 0.5, `earlier` 0.3, `rule_based` 0.2, which must sum to 1) apply to
 self-play.
+
+### Network kinds (`slot_network.py`)
+
+| Reference | Description |
+|-----------|-------------|
+| [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `NetworkConfig` - `kind`, `hidden_sizes`, `activation` |
+| [slot_network.py](../../../bot2/src/bot/slot_network.py) | `SlotExtractor` - The slot network's encoders, an SB3 features extractor |
+| [numpy_policy.py](../../../bot2/src/bot/training/lineups/numpy_policy.py) | `NumpyPolicy` - Both kinds in numpy, for [lineup workers](lineups.md#lineup-trainer-traininglineups) |
+
+`network.kind` says what the actor and the critic, which share no weights, are made of:
+
+- **`mlp`** (the default, and what a config or model without a `kind` is): the hidden layers of
+  `hidden_sizes` read the whole observation.
+- **`slots`**, the **slot network**: the hidden layers read the output of encoders. Each slot goes
+  through its kind's encoder (players, arrows, items; two ReLU layers of 64), whose output is
+  multiplied by the slot's `present`, so an empty slot adds nothing. The three players' encodings are
+  kept in order, the two nearest arrows' too, and all eight arrows' are summed, as are the items'.
+  The two map patches go through 3 × 3 convolutions of 16 and 32 channels without padding, the second
+  with stride 2, then a layer of 128. The own features join them unencoded. The activation is ReLU
+  throughout: any other, the default `tanh` included, is refused.
+
+`SlotExtractor` is built for the observation of `EgocentricObservationConfig()` and splits it with
+its `sections()`. A model saved with it needs the module to load
+([model formats](registry.md#model-registry-trainingregistry)), and `numpy_policy.py` repeats its
+forward pass, so the two change together.
+
+The pipeline configs (`config/pipeline.yaml`, `config/mechanics.yaml`) train an `mlp` of 256 × 2
+with tanh, as the shipped models are, because no candidate met the rule for replacing it: win more
+one-life matches than it loses in every pairing of its models with the 256 × 2 ones, after equal
+runs of `config/network_base.yaml` (three seeds a network, 20 million decisions each). Slots was
+ahead in 5 of the 9 pairings (50.3% of the decisive matches) and 512 × 2 with tanh in 6 (50.8%).
+Both did better in matches to 5 kills, about 55%, and slots did best against the rule-based bot. By
+the same rule, a `gamma` of 0.998 (ahead in 7 of 9) and a learning rate starting at 1.5e-4 (ahead in
+none) did not replace the values that `config/mechanics.yaml` trains with.
 
 ### Self-Play (`training/self_play.py`)
 

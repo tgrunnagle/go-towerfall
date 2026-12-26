@@ -42,6 +42,7 @@ from typer.testing import CliRunner
 
 from bot.cli.main import app
 from bot.cli.utils.output import console
+from bot.config import NetworkConfig
 from bot.gym.opponents import StationaryOpponent
 from bot.gym.reward import RewardConfig, StandardRewardFunction
 from bot.models import PlayerStatsDTO
@@ -414,19 +415,35 @@ class TestPipelineConfig:
         spec = config.challenger_spec("easy", 0, [], 0)
         assert spec.stop_step == spec.planned_steps == 30_000_000
 
-    @pytest.mark.parametrize("name", ["pipeline", "mechanics"])
-    def test_committed_configs(self, name: str) -> None:
+    @pytest.mark.parametrize(
+        ("name", "version", "gamma"), [("pipeline", 2, None), ("mechanics", 2, 0.995)]
+    )
+    def test_committed_configs(
+        self, name: str, version: int, gamma: float | None
+    ) -> None:
         """AC2.1 of #506: the runs of champion 0 and of a later one play the new
-        mix, with its rewards, and the later one's gate has the kill-target cell."""
+        mix, with its rewards, and the later one's gate has the kill-target cell.
+
+        AC3.2 of #507: they hold the network, discount and learning rate that its
+        comparison selected, under the recipe version of those values.
+        A gamma of None is `PPOConfig`'s."""
         config = load_pipeline_config(_BOT2 / "config" / f"{name}.yaml")
-        assert config.recipe_version == 2
+        assert config.recipe_version == version
         kill_target = GateKillTarget(
             kills=5, threshold=0.55, episodes=448, max_episode_steps=1_500
         )
         for difficulty in config.difficulties:
+            assert config.recipe_spec(difficulty.name).network == NetworkConfig(
+                kind="mlp", hidden_sizes=[256, 256], activation="tanh"
+            )
             for champion in (0, 3):
                 previous = [f"ppo_gen_{i:03d}" for i in range(champion)]
                 spec = config.challenger_spec(difficulty.name, champion, previous, 0)
+                assert spec.ppo.gamma == gamma
+                assert (spec.learning_rate.start, spec.learning_rate.floor) == (
+                    3e-4,
+                    0.1,
+                )
                 assert spec.kill_target is not None
                 assert spec.kill_target.model_dump() == {
                     "kills": 5,
@@ -476,8 +493,9 @@ class TestPipelineConfig:
         for model in models:
             core = model.hyperparameters["core"]
             assert (core["gamma"], core["gae_lambda"]) == (0.995, 0.975)
-            assert network is not None
-            assert network.model_dump(mode="json") == model.hyperparameters["network"]
+            assert network == NetworkConfig.model_validate(
+                model.hyperparameters["network"]
+            )
         assert spec.gate is not None
         assert spec.gate.config.combinations is not None
         # Five of the eight kinds of match play to the kill target
@@ -1930,6 +1948,28 @@ class TestChampionPipeline:
         code, _ = run_pipeline(tmp_path, trainers, resume=True)
         assert code == PipelineExit.COMPLETE
         assert [m.recipe is None for m in champions(tmp_path)] == [True, False, False]
+
+    def test_network_without_a_kind_is_an_mlp(self, tmp_path: Path) -> None:
+        """A lineage whose network was recorded before there were kinds goes on with an
+        mlp, and refuses a slot network."""
+        network = {"hidden_sizes": [64, 64], "activation": "relu"}
+        pipeline = ChampionPipeline(
+            make_config(challenger={**template(), "network": network}),
+            tmp_path,
+            FakeTrainers(),
+            difficulty="easy",
+        )
+        pipeline._check_network(network, "a champion")
+        slots = ChampionPipeline(
+            make_config(
+                challenger={**template(), "network": {"kind": "slots", **network}}
+            ),
+            tmp_path,
+            FakeTrainers(),
+            difficulty="easy",
+        )
+        with pytest.raises(PipelineStateError, match='kind "mlp" -> "slots"'):
+            slots._check_network(network, "a champion")
 
     def test_changed_default_is_refused(self, tmp_path: Path) -> None:
         """A recorded fingerprint that differs though every setting has its recorded

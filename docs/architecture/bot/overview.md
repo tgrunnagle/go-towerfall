@@ -33,6 +33,7 @@ versioning.
 bot2/src/bot/
 ├── atomic_file.py          # Whole-file replace and read, for files processes share
 ├── controls.py             # Controls and the control mapping (training and live bots)
+├── slot_network.py         # SlotExtractor: the encoders of the slot network
 ├── geometry.py             # Displacement in a room whose edges wrap (bots and observation)
 ├── teams.py                # Teammates and enemy arrows (bots and observation)
 ├── bots/                   # Bot implementations (rule-based, trained)
@@ -79,12 +80,15 @@ bot2/scripts/
 
 ## Learner (Stable-Baselines3)
 
-Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value MLPs over the
-egocentric observation, a `MultiDiscrete` action distribution over the controls, GAE with time-limit
-bootstrapping (from `infos[i]["TimeLimit.truncated"]` and `terminal_observation`), and clipped
-policy updates. `PPOConfig` (see [Configuration](cli-and-config.md#configuration-config)) supplies every hyperparameter. Two slow-marked tests
-in [test_sb3_learning.py](../../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns
-(`task bot2:test:unit:slow`). There is no in-repo network or trainer.
+Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value networks, which
+read the egocentric observation directly (`mlp`) or through encoders of its slots (`slots`, see
+[network kinds](training.md#network-kinds-slot_networkpy)), a `MultiDiscrete` action distribution
+over the controls, GAE with time-limit bootstrapping (from `infos[i]["TimeLimit.truncated"]` and
+`terminal_observation`), and clipped policy updates. `PPOConfig` (see
+[Configuration](cli-and-config.md#configuration-config)) supplies every hyperparameter. Two
+slow-marked tests in [test_sb3_learning.py](../../../bot2/tests/unit/test_sb3_learning.py) fail
+unless it learns (`task bot2:test:unit:slow`). The PPO algorithm is Stable-Baselines3's; of the
+networks, only the slot encoders (`slot_network.py`) are in this repository.
 
 ---
 
@@ -219,7 +223,7 @@ until the lineage ends:
 | Self-play opponents | latest 50%, earlier 30%, rule-based 20% | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | Opponent stage | `stationary` | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | Evaluation episodes | 100 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
-| Lineup spec network | None: the starting model's; without `init_model_id`, `network` is required (`NetworkConfig`, default 64 × 64 tanh) | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
+| Lineup spec network | None: the starting model's; without `init_model_id`, `network` is required (`NetworkConfig`, default a 64 × 64 tanh `mlp`) | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
 | Lineup spec gate | None: snapshots are evaluated, not gated | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
 | Pipeline difficulties | easy 6 decision steps (480 ms), medium 3 (240 ms), hard 1 (80 ms); one per run. `mechanics.yaml` has hard alone, at 3 | [pipeline.yaml](../../../bot2/config/pipeline.yaml), [mechanics.yaml](../../../bot2/config/mechanics.yaml) |
 | Champions per lineage | 5 | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) |

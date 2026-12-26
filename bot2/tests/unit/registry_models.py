@@ -2,6 +2,7 @@
 
 from stable_baselines3 import PPO
 
+from bot.config import NetworkConfig
 from bot.models import DEFAULT_TICKS_PER_STEP
 from bot.training.registry import (
     Difficulty,
@@ -27,8 +28,12 @@ def add_sb3_model(
     champion: int | None = None,
     recipe: RecipeVersion | None = None,
     hyperparameters: dict | None = None,
+    network: NetworkConfig | None = None,
 ) -> str:
-    """Register an untrained model, as the next generation if None, and return its ID."""
+    """Register an untrained model, as the next generation if None, and return its ID.
+
+    `network` builds it, in place of `hidden_sizes` with SB3's defaults.
+    """
     model = PPO(
         "MlpPolicy",
         env or FixedSpacesEnv(),
@@ -36,7 +41,11 @@ def add_sb3_model(
         device="cpu",
         n_steps=8,
         batch_size=8,
-        policy_kwargs={"net_arch": list(hidden_sizes)},
+        policy_kwargs=(
+            {"net_arch": list(hidden_sizes)}
+            if network is None
+            else network.policy_kwargs()
+        ),
     )
     return registry.register_sb3_model(
         model=model,

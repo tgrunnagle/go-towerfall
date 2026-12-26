@@ -18,7 +18,7 @@
 | Reference | Description |
 |-----------|-------------|
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `PPOCoreConfig` - Algorithm parameters |
-| [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
+| [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `NetworkConfig` - `MlpPolicy` kind (`mlp` or `slots`), hidden sizes, activation, orthogonal init; `policy_kwargs()` |
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `TrainingConfig` - Device, advantage normalization, target KL |
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `PPOConfig` - Complete config with YAML support |
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
@@ -31,7 +31,8 @@ the spec leaves out.
 
 `bot2/config/` also holds the YAML files the scripts and the CLI read: `training.yaml` and
 `curriculum.yaml`, `pipeline.yaml` and `mechanics.yaml`, the [champion
-pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s configs, and
+pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s configs,
+`network_base.yaml`, the [lineup spec](lineups.md) that networks are compared with in equal runs, and
 `balance.yaml`, the [balance evaluation](balance.md)'s config, which `bot model balance --config`
 reads.
 

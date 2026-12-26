@@ -126,6 +126,14 @@ def _recipe_label(model: Any) -> str:
     return f"{model.recipe.version} (fingerprint {model.recipe.fingerprint})"
 
 
+def _network_kind(model: Any) -> str:
+    """The kind of an SB3 model's network (`NetworkConfig.kind`), from its
+    hyperparameters; `unknown` if they do not record its network. One recorded before
+    there were kinds is an `mlp`."""
+    network = model.hyperparameters.get("network")
+    return str(network.get("kind", "mlp")) if network else "unknown"
+
+
 def _hidden_sizes(model: Any) -> str:
     """An SB3 model's hidden layer sizes, from its hyperparameters; `unknown` if they
     do not record its network."""
@@ -181,6 +189,7 @@ def create_model_detail_panel(model: Any) -> Panel:
   Actor Hidden: {arch.actor_hidden}
   Critic Hidden: {arch.critic_hidden}"""
     else:
+        content += f"\n  Network: {_network_kind(model)}"
         content += f"\n  Hidden Sizes: {_hidden_sizes(model)}"
 
     if model.evaluations:

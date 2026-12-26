@@ -38,7 +38,7 @@ turn off is 0.
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -208,6 +208,19 @@ PATCH_OUTSIDE_ROOM: float = 0.0
 """Patch value for cells outside the room."""
 
 
+class ObservationSections(NamedTuple):
+    """A batch of observations by section, as views of the array or tensor given."""
+
+    own: Any
+    """(batch, own_size)"""
+    players: Any
+    """(batch, max_other_players, per_player_size), as are the arrows and items"""
+    arrows: Any
+    items: Any
+    patches: Any
+    """(batch, 2, patch_cells, patch_cells): the occupancy and the hazard patch"""
+
+
 @dataclass(frozen=True)
 class EgocentricObservationConfig:
     """Configuration for the egocentric observation.
@@ -285,6 +298,23 @@ class EgocentricObservationConfig:
             *[f"item.{name}" for name in ITEM_FEATURES] * self.max_tracked_items,
             *["occupancy"] * self.map_size,
             *["hazard"] * self.map_size,
+        )
+
+    def sections(self, observations: Any) -> ObservationSections:
+        """Split a (batch, total_size) numpy array or torch tensor by section."""
+        end = 0
+
+        def take(*shape: int) -> Any:
+            nonlocal end
+            start, end = end, end + math.prod(shape)
+            return observations[:, start:end].reshape(-1, *shape)
+
+        return ObservationSections(
+            own=take(self.own_size),
+            players=take(self.max_other_players, self.per_player_size),
+            arrows=take(self.max_tracked_arrows, self.per_arrow_size),
+            items=take(self.max_tracked_items, self.per_item_size),
+            patches=take(2, self.patch_cells, self.patch_cells),
         )
 
 

@@ -15,11 +15,13 @@ import numpy as np
 import pytest
 import yaml
 
+from bot.config import NetworkConfig
 from bot.controls import CONTROL_DIMS
 from bot.gym import SteppedVecEnv, opponents
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.reward import RewardConfig
 from bot.models import RoomSettings, ScenarioSpec
+from bot.training.champion_pipeline import load_pipeline_config
 from bot.training.lineups import seats
 from bot.training.lineups.seats import PoolState, SeatChooser
 from bot.training.lineups.spec import (
@@ -37,7 +39,6 @@ from bot.training.lineups.spec import (
     plays_kill_target,
     teammate_seats,
 )
-from bot.training.opponent_pool import FrozenPolicies
 from bot.training.registry import ModelRegistry
 from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
@@ -402,7 +403,7 @@ class TestLineupSpec:
         path = tmp_path / "spec.yaml"
         path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
         with pytest.raises(LineupSpecError) as error:
-            check_spec(load_spec(path).spec, registry, FrozenPolicies(registry, "cpu"))
+            check_spec(load_spec(path).spec, registry)
         message = str(error.value)
         assert "'ppo_gen_004'" in message
         assert "every 6 ticks" in message
@@ -447,12 +448,6 @@ class TestLineupSpec:
                 "lineups[0][1]",
                 "action dims [3, 2, 2, 3, 16], the learner [3, 2, 2, 2, 3, 16]",
             ),
-            (
-                {"lineups": [[["latest"], ["ppo_gen_001", "rule_based"]]]},
-                {},
-                "lineups[0][1]",
-                "activation ReLU, the learner Tanh",
-            ),
             ({"stop_step": 1000}, {}, "stop_step", "above the 1,000 steps"),
             ({}, {"stop_after": 0}, "stop_step", "above the 1,000 steps"),
             ({}, {"stop_after": 9001}, "stop_step", "at most planned_steps"),
@@ -472,7 +467,7 @@ class TestLineupSpec:
         path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
         spec = load_spec(path).spec
         with pytest.raises(LineupSpecError) as error:
-            check_spec(spec, registry, FrozenPolicies(registry, "cpu"), **options)
+            check_spec(spec, registry, **options)
         assert str(error.value).startswith(field)
         assert message in str(error.value)
 
@@ -480,7 +475,7 @@ class TestLineupSpec:
         path = tmp_path / "spec.yaml"
         path.write_text(yaml.safe_dump(spec_values()), encoding="utf-8")
         loaded = load_spec(path)
-        start = check_spec(loaded.spec, registry, FrozenPolicies(registry, "cpu"))
+        start = check_spec(loaded.spec, registry)
         assert start is not None
         assert start.model_id == "ppo_gen_000"
         assert loaded.name == "spec"
@@ -533,26 +528,24 @@ class TestLineupSpec:
 
     def test_new_network(self, tmp_path: Path) -> None:
         """AC1.1: a spec without init_model_id takes a network, and checks its
-        models against the current observation and the network's activation,
-        from step 0."""
+        models against the current observation, from step 0."""
         spec = load_spec(self._write(tmp_path, fresh_spec_values())).spec
         assert spec.init_model_id is None
         assert spec.network is not None
         assert spec.network.hidden_sizes == [64, 64]
         assert spec.network.activation == "tanh"
         registry = ModelRegistry(tmp_path / "registry")
-        policies = FrozenPolicies(registry, "cpu")
-        assert check_spec(spec, registry, policies) is None
+        assert check_spec(spec, registry) is None
         # From step 0: --stop-after counts from there.
-        assert check_spec(spec, registry, policies, stop_after=500) is None
+        assert check_spec(spec, registry, stop_after=500) is None
         with pytest.raises(LineupSpecError, match="above the 0 steps of a new network"):
-            check_spec(spec, registry, policies, stop_after=0)
+            check_spec(spec, registry, stop_after=0)
         # --init-model-id cannot stand in for a spec's new network.
         add_sb3_model(registry)
         with pytest.raises(LineupSpecError, match="^network: refused together"):
-            check_spec(spec, registry, policies, init_model_id="ppo_gen_000")
+            check_spec(spec, registry, init_model_id="ppo_gen_000")
 
-        # A model it names must fit the network: tanh, and the observation.
+        # A model it names must read the learner's observation.
         add_sb3_model(registry, env=FixedSpacesEnv(observation_size=100))
         named = load_spec(
             self._write(
@@ -561,18 +554,60 @@ class TestLineupSpec:
             )
         ).spec
         with pytest.raises(LineupSpecError, match=r"^lineups\[1\]\[0\]: .*observation"):
-            check_spec(named, registry, policies)
-        relu = load_spec(
-            self._write(
-                tmp_path,
-                fresh_spec_values(
-                    network={"hidden_sizes": [16], "activation": "relu"},
-                    lineups=[[["ppo_gen_000"]]],
-                ),
-            )
-        ).spec
-        with pytest.raises(LineupSpecError, match="activation Tanh, the learner ReLU"):
-            check_spec(relu, registry, policies)
+            check_spec(named, registry)
+
+    @pytest.mark.parametrize(
+        "network",
+        [
+            {"hidden_sizes": [16], "activation": "relu"},
+            {"kind": "slots", "hidden_sizes": [16], "activation": "relu"},
+        ],
+    )
+    def test_networks_may_differ(
+        self, tmp_path: Path, registry: ModelRegistry, network: dict[str, Any]
+    ) -> None:
+        """A run may mix kinds and activations: a learner of another network plays
+        tanh and relu models, in a seat and in an evaluation."""
+        models = ["ppo_gen_000", "ppo_gen_001"]
+        for values in (
+            fresh_spec_values(network=network, lineups=[[models]]),
+            spec_values(
+                lineups=[[models], self.TEAM_LINEUP],
+                extra_evaluations=[
+                    {
+                        "opponent": "ppo_gen_001",
+                        "num_opponents": 2,
+                        "teammate": "ppo_gen_001",
+                    }
+                ],
+            ),
+        ):
+            check_spec(load_spec(self._write(tmp_path, values)).spec, registry)
+
+    def test_network_base_spec(self) -> None:
+        """AC2.1 of #507: config/network_base.yaml is champion 0's run of
+        config/mechanics.yaml with a new 256 x 256 tanh network, but for its gate, its
+        recipe and how often it saves, and trains 20,000,000 decisions."""
+        config = Path(__file__).resolve().parents[3] / "config"
+        spec = load_spec(config / "network_base.yaml").spec
+        assert spec.init_model_id is None
+        assert spec.network == NetworkConfig(hidden_sizes=[256, 256], activation="tanh")
+        assert spec.decision_ticks == 12
+        assert (spec.ppo.gamma, spec.ppo.gae_lambda) == (0.995, 0.975)
+        assert spec.learning_rate.start == 3.0e-4
+        assert spec.planned_steps == spec.stop_step == 20_000_000
+        assert spec.gate is None
+
+        champion_0 = load_pipeline_config(config / "mechanics.yaml").challenger_spec(
+            "hard", 0, [], 0
+        )
+        differs = {
+            name
+            for name in LineupSpec.model_fields
+            if getattr(spec, name) != getattr(champion_0, name)
+        }
+        # The run seed counts the difficulty, as config/pipeline.yaml says.
+        assert differs == {"gate", "recipe", "seed", "snapshot_interval"}
 
     def test_stationary_seat(self, tmp_path: Path) -> None:
         """AC1.2: a stationary seat sends no events; [stationary, rule_based] is a
@@ -667,7 +702,7 @@ class TestLineupSpec:
             **spec.team_reward.model_dump(),
             "teammate_kill_reward": 0.0,
         } == spec.one_v_one_reward.model_dump()
-        check_spec(spec, registry, FrozenPolicies(registry, "cpu"))
+        check_spec(spec, registry)
 
         only_team_latest = load_spec(
             self._write(
@@ -951,17 +986,6 @@ class TestLineupSpec:
             load_spec(
                 self._write(tmp_path, fresh_spec_values(extra_evaluations=[extra]))
             )
-
-        relu = load_spec(
-            self._write(
-                tmp_path,
-                spec_values(extra_evaluations=[{**extra, "teammate": "ppo_gen_001"}]),
-            )
-        ).spec
-        with pytest.raises(LineupSpecError) as error:
-            check_spec(relu, registry, FrozenPolicies(registry, "cpu"))
-        assert str(error.value).startswith("extra_evaluations[0].teammate")
-        assert "activation ReLU" in str(error.value)
 
 
 class TestSeat:

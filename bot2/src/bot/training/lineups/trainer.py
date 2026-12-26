@@ -494,7 +494,6 @@ class LineupTrainer:
         start = check_spec(
             self.spec,
             registry,
-            policies,
             init_model_id=self._init_model_id,
             stop_after=self._stop_after,
         )
@@ -680,7 +679,8 @@ class LineupTrainer:
         }
         learner = PPO("MlpPolicy", env, seed=self.spec.seed, **kwargs)
         logger.info(
-            "New learner: hidden sizes %s, %s",
+            "New learner: %s, hidden sizes %s, %s",
+            config.network.kind,
             list(config.network.hidden_sizes),
             config.network.activation,
         )

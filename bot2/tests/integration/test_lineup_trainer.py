@@ -1,11 +1,12 @@
 """Integration tests for the lineup trainer, and the champion pipeline that runs it,
-against a real server (issues #388 and #504).
+against a real server (issues #388, #504 and #507).
 
 The server must run with TRAINING_STEP_API_ENABLED=true (`task compose` sets it).
 Worker processes step stepped rooms on it, in a registry of untrained models of the
 current spaces.
 """
 
+import copy
 import logging
 import runpy
 import sys
@@ -14,8 +15,12 @@ from typing import Any
 
 import numpy as np
 import pytest
+import torch
 import yaml
+from stable_baselines3 import PPO
 
+from bot.config import NetworkConfig
+from bot.slot_network import SlotExtractor
 from bot.training.champion_pipeline import (
     CHAMPIONS_DIR,
     ChampionPipeline,
@@ -26,6 +31,8 @@ from bot.training.champion_pipeline import (
 from bot.training.lineups import trainer as trainer_module
 from bot.training.lineups.spec import load_spec
 from bot.training.lineups.trainer import LineupTrainer
+from bot.training.lineups.vec_env import LineupVecEnv
+from bot.training.lineups.worker import SnapshotUpdate
 from bot.training.registry import ModelRegistry
 from tests.conftest import requires_server
 from tests.unit.registry_models import add_sb3_model
@@ -90,6 +97,114 @@ class TestLineupTrainer:
         assert result.checkpoint is not None and result.checkpoint.is_file()
         assert trainer.env is not None
         assert not any(process.is_alive() for process in trainer.env.processes)
+
+    @requires_server
+    def test_slot_network_trains_and_resumes(
+        self, server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC1.1 of #507: a new slot network trains against an MLP model and its own
+        snapshots, registers a snapshot that is a slot network, and goes on from its
+        checkpoint."""
+        registry = tmp_path / "registry"
+        models = ModelRegistry(registry)
+        mlp = add_sb3_model(models, seed=0)
+        rollout = N_STEPS * ROOMS * 2
+        spec_path = tmp_path / "spec.yaml"
+        spec_path.write_text(
+            yaml.safe_dump(
+                {
+                    "network": {
+                        "kind": "slots",
+                        "hidden_sizes": [16, 16],
+                        "activation": "relu",
+                    },
+                    "seed": 507,
+                    "rooms_per_worker": ROOMS,
+                    "planned_steps": 75_000_000,
+                    "stop_step": 75_000_000,
+                    "max_episode_steps": 30,
+                    "learning_rate": {"start": 3.0e-4},
+                    "entropy": {"start": 0.01, "end": 0.003},
+                    "ppo": {"n_steps": N_STEPS, "batch_size": 80},
+                    "snapshot_interval": rollout,
+                    "checkpoint_interval": 10**9,
+                    "eval_episodes": 2,
+                    # The pool seat plays the newest snapshot, once there is one.
+                    "opponent_sampling": {
+                        "latest": 1.0,
+                        "earlier": 0.0,
+                        "rule_based": 0.0,
+                    },
+                    "lineups": [[[mlp]], [["pool"]]],
+                }
+            ),
+            encoding="utf-8",
+        )
+        # Every model whose weights a worker is sent as a snapshot, with its network
+        published: dict[str, bool] = {}
+        send_snapshot = LineupVecEnv.send_snapshot
+
+        def recording(env: LineupVecEnv, update: SnapshotUpdate) -> None:
+            published[update.model_id] = update.weights.slots is not None
+            send_snapshot(env, update)
+
+        monkeypatch.setattr(LineupVecEnv, "send_snapshot", recording)
+
+        def run(rollouts: int, resume: Path | None = None) -> LineupTrainer:
+            trainer = LineupTrainer(
+                load_spec(spec_path),
+                registry_path=registry,
+                out_dir=tmp_path / "out",
+                server_url=server_url,
+                stop_after=rollouts * rollout,
+                resume=resume,
+                device="cpu",
+            )
+            result = trainer.run()
+            assert all(episodes >= 1 for episodes in result.episodes), result.episodes
+            return trainer
+
+        # Each learner's steps and weights as its run starts
+        loaded: list[tuple[int, dict[str, torch.Tensor]]] = []
+        load_learner = LineupTrainer._load_learner
+
+        def loading(trainer: LineupTrainer, *args: Any) -> PPO:
+            learner = load_learner(trainer, *args)
+            weights = copy.deepcopy(learner.policy.state_dict())
+            loaded.append((learner.num_timesteps, weights))
+            return learner
+
+        monkeypatch.setattr(LineupTrainer, "_load_learner", loading)
+
+        first = run(3)
+        assert first.steps == 3 * rollout
+        # At the ends of the first two rollouts; the third plays the second snapshot
+        own = ["ppo_gen_001", "ppo_gen_002"]
+        assert published == dict.fromkeys(own, True)
+        assert first.latest == own[-1]
+        for model_id in own:
+            model, metadata = models.get_sb3_model(model_id, device="cpu")
+            assert isinstance(model.policy.pi_features_extractor, SlotExtractor)
+            network = NetworkConfig.model_validate(metadata.hyperparameters["network"])
+            assert (network.kind, network.hidden_sizes) == ("slots", [16, 16])
+        assert first.learner is not None
+        kept = first.learner.policy.state_dict()
+
+        resumed = run(5, resume=tmp_path / "out" / f"checkpoint_{first.steps}.zip")
+        # It starts with the first run's steps and weights, encoders included
+        steps, weights = loaded[-1]
+        assert (len(loaded), steps) == (2, first.steps)
+        assert weights.keys() == kept.keys()
+        for name, value in kept.items():
+            assert torch.equal(weights[name], value), name
+        assert resumed.steps == 5 * rollout
+        assert resumed.latest is not None and resumed.latest > own[-1]
+        assert resumed.learner is not None
+        after = resumed.learner.policy.state_dict()
+        # No item drops in such short episodes, so the items' encoder does not train.
+        for part in ("players", "arrows", "patches"):
+            name = f"pi_features_extractor.{part}.0.weight"
+            assert not torch.equal(kept[name], after[name]), f"{part} did not train"
 
     @requires_server
     def test_kill_target_lineups_train(

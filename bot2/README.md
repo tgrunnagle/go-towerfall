@@ -265,8 +265,8 @@ seat is a 1v1 room; more seats make a free-for-all. `decision_steps` (default 1,
 12) sets how many of the rooms' 4-tick steps each decision of the learner spans; its
 snapshots record `4 × decision_steps` as `decision_ticks`, and every step count of the
 spec counts decisions. Each model a seat plays decides at its own interval. A spec that
-names a model the registry does not hold, one whose network does not fit the starting
-model, or one whose interval is not a multiple of 4 ticks, is refused with the field
+names a model the registry does not hold, one trained with another observation or other
+controls, or one whose interval is not a multiple of 4 ticks, is refused with the field
 named. `--init-model-id` starts from another registry model, such as a
 snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
 
@@ -301,6 +301,28 @@ network:
   hidden_sizes: [64, 64]
   activation: tanh      # tanh, relu or elu
 ```
+
+`network.kind` is `mlp` by default: the hidden layers read the whole observation. `slots` puts
+a **slot network** before them, which reads every player, arrow and item slot with one shared
+encoder per kind, and the map patches with a small convolution. It needs `relu`:
+
+```yaml
+network:
+  kind: slots
+  hidden_sizes: [256, 256]   # the layers after the encoders
+  activation: relu
+```
+
+`config/pipeline.yaml` and `config/mechanics.yaml` train an `mlp` with `[256, 256]` and `tanh`, as
+the shipped models are (`hidden_sizes` left out is `[64, 64]`). `slots` and an `mlp` with
+`[512, 512]` were compared with it in equal runs of three seeds and 20 million decisions. To replace
+it, a network had to win more one-life matches than it lost in every one of the 9 pairings of its
+three models with the three `[256, 256]` ones. `slots` did so in 5 (50.3% of all decisive matches)
+and `[512, 512]` in 6 (50.8%). Both did better in matches to 5 kills (55.1% and 54.8%) and against
+the rule-based bot, where `slots` was the best of the three.
+`config/network_base.yaml` is the spec to repeat the comparison with.
+
+A run's models may have different kinds, sizes and activations: each plays with its own.
 
 A spec's `gate` runs the champion gate (see below) at each snapshot, in place of its
 evaluations. The snapshot is registered once its gate has finished, with the gate's
