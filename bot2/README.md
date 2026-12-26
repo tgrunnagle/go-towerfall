@@ -320,7 +320,9 @@ it, a network had to win more one-life matches than it lost in every one of the 
 three models with the three `[256, 256]` ones. `slots` did so in 5 (50.3% of all decisive matches)
 and `[512, 512]` in 6 (50.8%). Both did better in matches to 5 kills (55.1% and 54.8%) and against
 the rule-based bot, where `slots` was the best of the three.
-`config/network_base.yaml` is the spec to repeat the comparison with.
+`config/network_base.yaml` is the spec to repeat the comparison with, and
+[reference/network_comparison/](reference/network_comparison/README.md) has its results, training
+curves and the `[256, 256]` and `slots` models, to measure a new run against.
 
 A run's models may have different kinds, sizes and activations: each plays with its own.
 

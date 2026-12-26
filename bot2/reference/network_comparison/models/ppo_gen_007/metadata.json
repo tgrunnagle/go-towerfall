@@ -1,0 +1,70 @@
+{
+  "model_id": "ppo_gen_007",
+  "generation": 7,
+  "created_at": "2026-12-26T02:45:27.202355Z",
+  "training_duration_seconds": 0.0,
+  "opponent_model_id": null,
+  "training_metrics": {
+    "total_episodes": 0,
+    "total_timesteps": 20000040,
+    "average_reward": 0.0,
+    "average_episode_length": 0.0,
+    "win_rate": 0.0,
+    "average_kills": 0.0,
+    "average_deaths": 0.0,
+    "kills_deaths_ratio": 0.0
+  },
+  "hyperparameters": {
+    "core": {
+      "learning_rate": 0.0003,
+      "n_steps": 256,
+      "batch_size": 4096,
+      "n_epochs": 4,
+      "gamma": 0.995,
+      "gae_lambda": 0.975,
+      "clip_range": 0.2,
+      "clip_range_vf": null,
+      "ent_coef": 0.003000448,
+      "vf_coef": 0.5,
+      "max_grad_norm": 0.5
+    },
+    "network": {
+      "kind": "slots",
+      "hidden_sizes": [
+        256,
+        256
+      ],
+      "activation": "relu",
+      "ortho_init": true
+    },
+    "training": {
+      "device": "cpu",
+      "normalize_advantage": true,
+      "target_kl": null
+    }
+  },
+  "architecture": {
+    "observation_size": 581,
+    "action_size": 28,
+    "action_dims": [
+      3,
+      2,
+      2,
+      2,
+      3,
+      16
+    ],
+    "hidden_size": 256,
+    "actor_hidden": 128,
+    "critic_hidden": 128
+  },
+  "checkpoint_path": "models/ppo_gen_007/model.zip",
+  "format": "sb3",
+  "notes": "slots-s100",
+  "evaluations": [],
+  "git_commit": "6d177706cfa42b57a64fdda0ea7b9ea193efde76",
+  "decision_ticks": 12,
+  "difficulty": null,
+  "champion": null,
+  "recipe": null
+}

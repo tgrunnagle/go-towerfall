@@ -42,6 +42,7 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.ym
 ## Shipped models and Git LFS
 
 - `bot2/models/**/*.zip`, the shipped models (one per difficulty), are stored in Git LFS (`.gitattributes`). The jobs that run the bot2 tests (`bot2`, `bot2-integration`, `nightly.yml` `bot2-slow-integration` and `bot2-slow-unit`, and `dev-platforms.yml` `dev`) and the jobs that build the bot2 image (`bot2-image-scan`, `frontend-e2e` through `task compose`, `release-images.yml` `build` and `image-scan.yml` `scan`) check out with `lfs: true`; a new job that runs the bot2 tests or builds the image needs it too. The image build fails on an LFS pointer, and the bot2 test session stops at the start, before running any test, naming the files.
+- `bot2/reference/**/*.zip`, models kept from past training runs to measure new ones against, are in Git LFS too, but nothing in CI reads them. `.lfsconfig` leaves them out of a normal clone or pull (`lfs.fetchexclude`). It has no effect on `actions/checkout`, which fetches the LFS objects before the file exists, so each workflow with an `lfs: true` job sets the same exclusion in its `env` (`GIT_CONFIG_*`); a new one needs it too, or every run downloads them.
 
 ## Audits and scans
 

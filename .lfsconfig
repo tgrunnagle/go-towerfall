@@ -1,0 +1,3 @@
+# Left as pointers unless asked for: git lfs pull --include=bot2/reference --exclude=
+[lfs]
+	fetchexclude = bot2/reference
