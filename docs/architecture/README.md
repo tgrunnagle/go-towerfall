@@ -67,7 +67,7 @@ rule-based bot, in live rooms.
 - [Termination, match formats and outcomes](bot/termination.md): when an episode ends and who won it:
   one life, last one standing, kill target
 - [Training orchestration, self-play and opponents](bot/training.md): orchestrator and its config,
-  self-play and the opponent pool, opponents and curricula
+  network kinds, self-play and the opponent pool, opponents and curricula
 - [Lineup trainer](bot/lineups.md): seats, lineups, specs, workers, snapshots, the gate
 - [Evaluation and champion pipeline](bot/evaluation-and-champions.md)
 - [Champion gate](bot/champion-gate.md): the cells a model must pass to become a champion

@@ -80,12 +80,15 @@ bot2/scripts/
 
 ## Learner (Stable-Baselines3)
 
-Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value MLPs over the
-egocentric observation, a `MultiDiscrete` action distribution over the controls, GAE with time-limit
-bootstrapping (from `infos[i]["TimeLimit.truncated"]` and `terminal_observation`), and clipped
-policy updates. `PPOConfig` (see [Configuration](cli-and-config.md#configuration-config)) supplies every hyperparameter. Two slow-marked tests
-in [test_sb3_learning.py](../../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns
-(`task bot2:test:unit:slow`). There is no in-repo network or trainer.
+Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value networks, which
+read the egocentric observation directly (`mlp`) or through encoders of its slots (`slots`, see
+[network kinds](training.md#network-kinds-slot_networkpy)), a `MultiDiscrete` action distribution
+over the controls, GAE with time-limit bootstrapping (from `infos[i]["TimeLimit.truncated"]` and
+`terminal_observation`), and clipped policy updates. `PPOConfig` (see
+[Configuration](cli-and-config.md#configuration-config)) supplies every hyperparameter. Two
+slow-marked tests in [test_sb3_learning.py](../../../bot2/tests/unit/test_sb3_learning.py) fail
+unless it learns (`task bot2:test:unit:slow`). The PPO algorithm is Stable-Baselines3's; of the
+networks, only the slot encoders (`slot_network.py`) are in this repository.
 
 ---
 
