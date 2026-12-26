@@ -415,19 +415,35 @@ class TestPipelineConfig:
         spec = config.challenger_spec("easy", 0, [], 0)
         assert spec.stop_step == spec.planned_steps == 30_000_000
 
-    @pytest.mark.parametrize("name", ["pipeline", "mechanics"])
-    def test_committed_configs(self, name: str) -> None:
+    @pytest.mark.parametrize(
+        ("name", "version", "gamma"), [("pipeline", 2, None), ("mechanics", 2, 0.995)]
+    )
+    def test_committed_configs(
+        self, name: str, version: int, gamma: float | None
+    ) -> None:
         """AC2.1 of #506: the runs of champion 0 and of a later one play the new
-        mix, with its rewards, and the later one's gate has the kill-target cell."""
+        mix, with its rewards, and the later one's gate has the kill-target cell.
+
+        AC3.2 of #507: they hold the network, discount and learning rate that its
+        comparison selected, which are the ones they had, so their versions stay.
+        A gamma of None is `PPOConfig`'s."""
         config = load_pipeline_config(_BOT2 / "config" / f"{name}.yaml")
-        assert config.recipe_version == 2
+        assert config.recipe_version == version
         kill_target = GateKillTarget(
             kills=5, threshold=0.55, episodes=448, max_episode_steps=1_500
         )
         for difficulty in config.difficulties:
+            assert config.recipe_spec(difficulty.name).network == NetworkConfig(
+                kind="mlp", hidden_sizes=[256, 256], activation="tanh"
+            )
             for champion in (0, 3):
                 previous = [f"ppo_gen_{i:03d}" for i in range(champion)]
                 spec = config.challenger_spec(difficulty.name, champion, previous, 0)
+                assert spec.ppo.gamma == gamma
+                assert (spec.learning_rate.start, spec.learning_rate.floor) == (
+                    3e-4,
+                    0.1,
+                )
                 assert spec.kill_target is not None
                 assert spec.kill_target.model_dump() == {
                     "kills": 5,
