@@ -83,7 +83,6 @@ CHANGES: dict[str, list[Change]] = {
         challenger(network={"hidden_sizes": [256, 128]}),
         challenger(network={"activation": "relu"}),
         challenger(network={"ortho_init": False}),
-        challenger(network={"kind": "slots", "activation": "relu"}),
     ],
     "decision_steps": [
         top(difficulties=[{"name": "easy", "decision_steps": 5}]),
@@ -188,6 +187,13 @@ class TestRecipe:
     def test_fingerprint(self, change: Change) -> None:
         """AC1.2: changing any one recipe setting changes the fingerprint."""
         assert fingerprint(change) != fingerprint()
+
+    def test_network_kind_is_covered(self) -> None:
+        """The kind alone changes the fingerprint. `slots` needs relu, so the change is
+        from an `mlp` of relu."""
+        relu = challenger(network={"activation": "relu"})
+        slots = challenger(network={"activation": "relu", "kind": "slots"})
+        assert fingerprint(slots) != fingerprint(relu)
 
     @pytest.mark.parametrize("change", SAME.values(), ids=SAME.keys())
     def test_fingerprint_is_kept(self, change: Change) -> None:

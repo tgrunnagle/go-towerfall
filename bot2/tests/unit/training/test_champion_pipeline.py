@@ -425,7 +425,7 @@ class TestPipelineConfig:
         mix, with its rewards, and the later one's gate has the kill-target cell.
 
         AC3.2 of #507: they hold the network, discount and learning rate that its
-        comparison selected, which are the ones they had, so their versions stay.
+        comparison selected, under the recipe version of those values.
         A gamma of None is `PPOConfig`'s."""
         config = load_pipeline_config(_BOT2 / "config" / f"{name}.yaml")
         assert config.recipe_version == version

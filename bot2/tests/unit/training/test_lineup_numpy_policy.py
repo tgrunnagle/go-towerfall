@@ -134,10 +134,14 @@ class TestNumpyPolicy:
         """AC2.1 of #388 and AC1.2 of #507: equal logits, on random observations and
         ones with empty slots, and samples that follow their softmax."""
         model = MODELS[model_name]()
-        # An untrained action layer is close to 0, and would hide a difference in the
-        # layers before it.
+        # A new network's biases are 0 and its action layer is close to 0, which would
+        # hide a difference in the biases, or in the layers before the action layer.
+        generator = torch.Generator().manual_seed(4)
         with torch.no_grad():
             next(model.policy.action_net.parameters()).mul_(100)
+            for parameter in model.policy.parameters():
+                noise = torch.randn(parameter.shape, generator=generator)
+                parameter.add_(0.05 * noise)
         # A fixed seed: a correct sampler still fails each test 1% of the time.
         policy = NumpyPolicy(export_weights(model.policy), CONTROL_DIMS, seed=2)
 
@@ -201,7 +205,9 @@ class TestNumpyPolicy:
     def test_refuses_another_features_extractor(self) -> None:
         class Other(BaseFeaturesExtractor):
             def __init__(self, observation_space: Any) -> None:
-                super().__init__(observation_space, 581)
+                super().__init__(
+                    observation_space, DEFAULT_EGOCENTRIC_CONFIG.total_size
+                )
 
             def forward(self, observations: torch.Tensor) -> torch.Tensor:
                 return observations

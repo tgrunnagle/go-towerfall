@@ -41,7 +41,8 @@ def outputs(model: PPO, observations: np.ndarray) -> np.ndarray:
 @pytest.fixture
 def observation() -> np.ndarray:
     """One random observation with every slot present."""
-    values = np.random.default_rng(1).uniform(-1, 1, (1, 581)).astype(np.float32)
+    shape = (1, DEFAULT_EGOCENTRIC_CONFIG.total_size)
+    values = np.random.default_rng(1).uniform(-1, 1, shape).astype(np.float32)
     sections = DEFAULT_EGOCENTRIC_CONFIG.sections(values)
     for slots in (sections.players, sections.arrows, sections.items):
         slots[..., 0] = 1.0
@@ -68,8 +69,9 @@ class TestSlotNetwork:
             assert np.abs(swapped(a, b) - before).max() > 1e-3
 
         for kind in ("players", "arrows", "items"):
-            count = getattr(DEFAULT_EGOCENTRIC_CONFIG.sections(observation), kind)
-            for slot in range(count.shape[1]):
+            sections = DEFAULT_EGOCENTRIC_CONFIG.sections(observation)
+            slot_count = getattr(sections, kind).shape[1]
+            for slot in range(slot_count):
                 for present in (0.0, 1.0):
                     values = observation.copy()
                     slots = getattr(DEFAULT_EGOCENTRIC_CONFIG.sections(values), kind)

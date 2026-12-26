@@ -6,6 +6,7 @@ Worker processes step stepped rooms on it, in a registry of untrained models of 
 current spaces.
 """
 
+import copy
 import logging
 import runpy
 import sys
@@ -16,6 +17,7 @@ import numpy as np
 import pytest
 import torch
 import yaml
+from stable_baselines3 import PPO
 
 from bot.config import NetworkConfig
 from bot.slot_network import SlotExtractor
@@ -162,6 +164,18 @@ class TestLineupTrainer:
             assert all(episodes >= 1 for episodes in result.episodes), result.episodes
             return trainer
 
+        # Each learner's steps and weights as its run starts
+        loaded: list[tuple[int, dict[str, torch.Tensor]]] = []
+        load_learner = LineupTrainer._load_learner
+
+        def loading(trainer: LineupTrainer, *args: Any) -> PPO:
+            learner = load_learner(trainer, *args)
+            weights = copy.deepcopy(learner.policy.state_dict())
+            loaded.append((learner.num_timesteps, weights))
+            return learner
+
+        monkeypatch.setattr(LineupTrainer, "_load_learner", loading)
+
         first = run(3)
         assert first.steps == 3 * rollout
         # At the ends of the first two rollouts; the third plays the second snapshot
@@ -177,6 +191,12 @@ class TestLineupTrainer:
         kept = first.learner.policy.state_dict()
 
         resumed = run(5, resume=tmp_path / "out" / f"checkpoint_{first.steps}.zip")
+        # It starts with the first run's steps and weights, encoders included
+        steps, weights = loaded[-1]
+        assert (len(loaded), steps) == (2, first.steps)
+        assert weights.keys() == kept.keys()
+        for name, value in kept.items():
+            assert torch.equal(weights[name], value), name
         assert resumed.steps == 5 * rollout
         assert resumed.latest is not None and resumed.latest > own[-1]
         assert resumed.learner is not None

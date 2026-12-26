@@ -325,7 +325,7 @@ core:
 
     def test_network_kind_default(self) -> None:
         """AC1.5 of #507: the shipped models load, and a config without `kind` builds
-        the network it built before there were kinds, that of the shipped models."""
+        an `mlp`, the network of the shipped models."""
         import torch
         from stable_baselines3 import PPO
 
