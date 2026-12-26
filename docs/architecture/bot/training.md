@@ -160,7 +160,10 @@ runs of `config/network_base.yaml` (three seeds a network, 20 million decisions 
 ahead in 5 of the 9 pairings (50.3% of the decisive matches) and 512 × 2 with tanh in 6 (50.8%).
 Both did better in matches to 5 kills, about 55%, and slots did best against the rule-based bot. By
 the same rule, a `gamma` of 0.998 (ahead in 7 of 9) and a learning rate starting at 1.5e-4 (ahead in
-none) did not replace the values that `config/mechanics.yaml` trains with.
+none) did not replace the values that `config/mechanics.yaml` trains with. The results, training
+curves and six of the models are in
+[`bot2/reference/network_comparison/`](../../../bot2/reference/network_comparison/README.md), to
+measure new runs against.
 
 ### Self-Play (`training/self_play.py`)
 

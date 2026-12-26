@@ -14,6 +14,13 @@ on:
 permissions:
   contents: read
 
+# The reference models (bot2/reference/) are for people who compare new training runs, so don't
+# download them from Git LFS. In the environment, since checkout fetches before .lfsconfig exists
+env:
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: lfs.fetchexclude
+  GIT_CONFIG_VALUE_0: bot2/reference
+
 jobs:
   bot2:
     runs-on: ubuntu-latest
