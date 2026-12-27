@@ -44,7 +44,7 @@ import filecmp
 import json
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -207,6 +207,9 @@ class PipelineConfig(BaseModel):
         champions_per_lineage: Champions after which a lineage is complete
         budget_decisions: Decisions a challenger run may train past its starting
             model before its lineage ends; also where its schedules end
+        later_budget_decisions: The same for the runs after champion 0, which start
+            from a model and need a shorter schedule than a new network (None:
+            budget_decisions)
         seed: The first run's seed; each run adds 1000 times its difficulty's
             place in easy, medium and hard, and its champion number
         scenarios: The scenarios every challenger run's rooms and every gate draw
@@ -221,6 +224,7 @@ class PipelineConfig(BaseModel):
     difficulties: list[DifficultyConfig] = Field(min_length=1)
     champions_per_lineage: int = Field(5, ge=1)
     budget_decisions: int = Field(30_000_000, ge=1)
+    later_budget_decisions: int | None = Field(None, ge=1)
     seed: int = Field(0, ge=0)
     scenarios: ScenarioSpec = Field(default_factory=ScenarioSpec)
     gate: GateConfig = Field(default_factory=GateConfig)
@@ -297,6 +301,12 @@ class PipelineConfig(BaseModel):
         values["scenarios"] = self.scenarios.model_dump(mode="json")
         return GateConfig.model_validate(values)
 
+    def budget(self, champion: int) -> int:
+        """The decisions the run of a champion may train past its start."""
+        if champion > 0 and self.later_budget_decisions is not None:
+            return self.later_budget_decisions
+        return self.budget_decisions
+
     def run_seed(self, name: Difficulty, champion: int) -> int:
         """The seed of a difficulty's challenger run for a champion.
 
@@ -352,17 +362,19 @@ class PipelineConfig(BaseModel):
         """`challenger_values` without the recipe."""
         previous = champions[:champion][::-1][:MAX_PREVIOUS]
         gate = self.gate_config(name)
+        budget = self.budget(champion)
         values = dict(self.challenger)
         values.update(
             decision_steps=self.difficulty(name).decision_steps,
-            planned_steps=start_steps + self.budget_decisions,
-            stop_step=start_steps + self.budget_decisions,
+            planned_steps=start_steps + budget,
+            stop_step=start_steps + budget,
             seed=self.run_seed(name, champion),
             scenarios=self.scenarios.model_dump(mode="json"),
             lineups=challenger_lineups(
                 previous,
                 kill_target=self.challenger.get("kill_target") is not None,
                 combinations=gate.combinations is not None,
+                imitation=self.challenger.get("imitation") is not None,
             ),
             gate={
                 "config": gate.model_dump(mode="json"),
@@ -371,6 +383,7 @@ class PipelineConfig(BaseModel):
         )
         if champion > 0:
             values.pop("network", None)
+            values.pop("imitation", None)
             values["init_model_id"] = previous[0]
         return values
 
@@ -393,18 +406,26 @@ team lineup)."""
 
 
 def challenger_lineups(
-    previous: list[str], *, kill_target: bool = False, combinations: bool = False
+    previous: list[str],
+    *,
+    kill_target: bool = False,
+    combinations: bool = False,
+    imitation: bool = False,
 ) -> list[LineupValue]:
     """A challenger run's lineups, as the values of its spec file.
 
     Champion 0: a stationary seat, the rule-based bot, the varied rule-based bot,
-    and a free-for-all of two varied rule-based bots. Champion k: the run's latest
+    and a free-for-all of two varied rule-based bots. With imitation, the network has no
+    need of a standing target to learn from, and plays one life against the rule-based
+    bot, as the gate does, in place of the stationary seat. Champion k: the run's latest
     snapshot, a seat of the newest three champions, the pool, the varied
     rule-based bot, and a free-for-all of champion k-1 and the pool.
 
     With a kill target every lineup plays to it except those of a format the gate
-    plays: the previous champions' seat, the free-for-all with the most opponents,
-    and 2v2. A gate with combinations plays free-for-alls of up to three opponents and
+    plays: the previous champions' seat, the rule-based bot's in the runs below, the
+    free-for-all with the most opponents, and 2v2. A run that never plays one life
+    against the rule-based bot loses the strength in it that its gate asks for (#513).
+    A gate with combinations plays free-for-alls of up to three opponents and
     2v2, so champion k's run then has three more lineups: the rule-based bot, a
     free-for-all of champion k-1, champion k-2 (k-1 again without one) and the pool,
     and 2v2 with the run's latest snapshot against champion k-1 and the pool.
@@ -415,6 +436,7 @@ def challenger_lineups(
         kill_target: Whether the run's spec has a `kill_target` block
         combinations: Whether the run's gate has `combinations`; without a kill
             target it changes nothing
+        imitation: Whether champion 0 starts by imitating the rule-based bot
     """
 
     def to_target(*seats: list[str]) -> LineupValue:
@@ -423,7 +445,7 @@ def challenger_lineups(
 
     if not previous:
         return [
-            to_target([STATIONARY]),
+            [[RULE_BASED]] if imitation else to_target([STATIONARY]),
             to_target([RULE_BASED]),
             to_target([RULE_BASED_VARIED]),
             [[RULE_BASED_VARIED], [RULE_BASED_VARIED]],
@@ -439,7 +461,7 @@ def challenger_lineups(
     ]
     if more:
         lineups += [
-            to_target([RULE_BASED]),
+            [[RULE_BASED]],
             [[newest], [second], [POOL]],
             {"teammates": [[LATEST]], "opponents": [[newest], [POOL]]},
         ]
@@ -552,12 +574,12 @@ TrainerFactory = Callable[[ChallengerRun], ChallengerTrainer]
 
 
 def lineup_trainer_factory(
-    server_url: str, device: str = "auto", **options: Any
+    server_url: str | Sequence[str], device: str = "auto", **options: Any
 ) -> TrainerFactory:
     """The default trainer: a `LineupTrainer` on the game server.
 
     Args:
-        server_url: The game server's base URL
+        server_url: The game server's base URL, or several servers' (`LineupTrainer`)
         device: Torch device of the learner
         options: More of `LineupTrainer`'s keyword arguments, such as fake
             environments in tests
@@ -1048,7 +1070,7 @@ class ChampionPipeline:
                     name,
                     lineage.end,
                     k,
-                    f"{self.config.budget_decisions:,}",
+                    f"{self.config.budget(k):,}",
                 )
                 self._save_state()
 

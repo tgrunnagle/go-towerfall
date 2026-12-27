@@ -238,13 +238,16 @@ class GateCombinations(BaseModel):
 
 
 class GateKillTarget(BaseModel):
-    """The kill-target cell: 1v1 against the newest previous champion, in which
-    players respawn and the first to a number of kills wins.
+    """The kill-target cells: 1v1 matches in which players respawn and the first to a
+    number of kills wins, against the rule-based bot and the newest previous champion.
 
     Attributes:
         kills: Kills that win a match
-        threshold: The least 95% Wilson lower bound of the decisive win rate
-        episodes: Matches the cell plays
+        threshold: The least 95% Wilson lower bound of the decisive win rate against
+            the newest previous champion
+        rule_based: The same against the rule-based bot, which every model plays,
+            champion 0 too; None for no such cell
+        episodes: Matches each cell plays
         max_episode_steps: Server steps before a match is cut off, and the player
             with the most kills wins
     """
@@ -253,6 +256,7 @@ class GateKillTarget(BaseModel):
 
     kills: int = Field(DEFAULT_KILL_TARGET, ge=1)
     threshold: Target = 0.55
+    rule_based: Target | None = None
     episodes: int = Field(448, ge=1)
     max_episode_steps: int = Field(KILL_TARGET_MAX_EPISODE_STEPS, ge=1)
 
@@ -266,8 +270,9 @@ class GateConfig(BaseModel):
         combinations: Play every combination of the last generations in place of the
             cells against previous champions and the per-map and per-switch cells;
             None for those cells
-        kill_target: Play one more cell, last: a kill-target 1v1 against the newest
-            previous champion, if there is one; None for no such cell
+        kill_target: Play kill-target 1v1 cells last: against the rule-based bot, if
+            the block has its threshold, then against the newest previous champion,
+            if there is one; None for no such cells
         scenarios: The maps and switches the cells play (`ScenarioSpec`)
         num_envs: Rooms each map's eval env plays at once (at most its episodes)
         max_episode_steps: Server steps before an episode is a draw
@@ -640,17 +645,24 @@ class ChampionGate:
         """Every cell of a gate with these previous champions, in order."""
         cells = self._last_standing_cells(previous)
         target = self.config.kill_target
-        if previous and target is not None:
-            cells.append(
-                GateCell(
-                    "kill target",
-                    (previous[0],),
-                    "decisive",
-                    target.threshold,
-                    target.episodes,
-                    kill_target=target,
-                )
+        if target is None:
+            return cells
+        matches: list[tuple[str, str, float]] = []
+        if target.rule_based is not None:
+            matches.append(("rule-based kill target", RULE_BASED, target.rule_based))
+        if previous:
+            matches.append(("kill target", previous[0], target.threshold))
+        cells.extend(
+            GateCell(
+                name,
+                (opponent,),
+                "decisive",
+                threshold,
+                target.episodes,
+                kill_target=target,
             )
+            for name, opponent, threshold in matches
+        )
         return cells
 
     def _last_standing_cells(self, previous: Sequence[str]) -> list[GateCell]:

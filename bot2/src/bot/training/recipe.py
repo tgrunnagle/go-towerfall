@@ -29,6 +29,7 @@ NOT_RECIPE: tuple[str, ...] = (
     "seed",
     "planned_steps",
     "stop_step",
+    "workers_per_lineup",
     "rooms_per_worker",
     # What judges and saves a model, not what trains it. A pipeline's gate with
     # combinations also adds training lineups beside a kill_target block; like the

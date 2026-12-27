@@ -1,6 +1,6 @@
 # Champion gate
 
-> **Covers**: The champion gate: its cells, combinations, the kill-target cell, the gate config and
+> **Covers**: The champion gate: its cells, combinations, the kill-target cells, the gate config and
 > `bot model gate`.
 >
 > **Code**: [`bot2/src/bot/training/champion_gate.py`](../../../bot2/src/bot/training/champion_gate.py),
@@ -72,13 +72,15 @@ evaluation's `teammate`) against the pair. It counts the team's result
 lives, and is won when both opponents are dead, lost when both of the team are, and drawn when both
 teams go out in one step or at the step limit, so the decisive win rate is even at 0.5.
 
-**The kill-target cell.** With `kill_target` in its config (`GateKillTarget`), a gate for a model with
-previous champions, with or without combinations, ends with one more cell, `kill target`: a 1v1
-[kill-target match](termination.md#termination-gymterminationpy) against *P*[0], in which players
-respawn and the first to `kills` (default 5) wins, or the leader after `max_episode_steps` (default
-1,500). It plays `episodes` matches (default 448) and needs `threshold` (default 0.55) of the
-decisive win rate, even at 0.5. Its scenarios are the gate's with sudden death off, and items drop at
-the server's own interval. Champion 0's gate has no such cell.
+**The kill-target cells.** With `kill_target` in its config (`GateKillTarget`), a gate, with or
+without combinations, ends with 1v1
+[kill-target matches](termination.md#termination-gymterminationpy), in which players respawn and the
+first to `kills` (default 5) wins, or the leader after `max_episode_steps` (default 1,500). With a
+`rule_based` threshold in the block (default none), every model plays `rule-based kill target` against
+`rule_based`, champion 0 too: one life can be won by the opening move alone, a match cannot. A model
+with previous champions then plays `kill target` against *P*[0], and needs `threshold` (default 0.55).
+Each cell plays `episodes` matches (default 448) and judges the decisive win rate, even at 0.5. Its
+scenarios are the gate's with sudden death off, and items drop at the server's own interval.
 
 Each cell compares the 95% Wilson lower bound of its rate with its threshold, as the curriculum
 gate of [Opponents](training.md#opponents) does, and passes at or above it. A cell with no decisive episode
@@ -101,7 +103,7 @@ the config's `ticks_per_step` (default 4): a 12-tick model plays every 3 server 
 interval the step does not divide is refused before any room is created, naming the model and both
 values (`DecisionIntervalError` from `load_gate_player`), as `bot model evaluate` refuses one.
 A 1v1 cell plays one-life episodes, a free-for-all cell plays last one standing, a team cell plays
-2v2 until a team is out, and the kill-target cell plays 1v1 matches with respawns. Actions are
+2v2 until a team is out, and a kill-target cell plays 1v1 matches with respawns. Actions are
 sampled from the policies.
 
 A **gate config** (`GateConfig`, a YAML file read with `yaml.safe_load` and validated by Pydantic
@@ -125,7 +127,7 @@ the server (`server_layouts`), prints each cell as it is judged, then a table of
 (opponents, episodes, wins, losses, draws, rate, lower bound, threshold and result) and of the cells
 not run. `--report` writes the same as JSON: `model_id`, `previous`, `result` (`pass` or `fail`),
 `cells` (each with `name`, `opponents`, `rate`, `threshold`, `episodes`, `wins`, `losses`, `draws`,
-`value`, `lower_bound` and `result`, and the kill-target cell `kill_target`, its kills, and
+`value`, `lower_bound` and `result`, and a kill-target cell `kill_target`, its kills, and
 `max_episode_steps`) and `not_run`. It exits 0 when the gate passes, 1 when it fails
 and 2 on an error (a bad config or `--previous`, a model that is not in the registry or does not fit
 the step, a server that cannot be read, or a run that fails).

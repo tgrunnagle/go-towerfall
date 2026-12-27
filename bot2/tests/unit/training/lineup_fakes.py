@@ -74,6 +74,10 @@ class _RecordingEnv:
         for seat, opponent in enumerate(opponents):
             self._record_draws(seat, opponent)
 
+    def __getattr__(self, name: str) -> Any:
+        """The environment's own attributes, such as those the labels read."""
+        return getattr(self._env, name)
+
     def _write(self, name: str, entry: dict[str, Any]) -> None:
         if self._record_dir is None:
             return
@@ -181,7 +185,7 @@ def fake_worker_env(
         scenarios=spec.scenarios,
         scenario_episodes=spec.scenario_episodes,
     )
-    return _RecordingEnv(
+    recording = _RecordingEnv(
         env,
         spec.index,
         [*spec.opponents, *([] if spec.teammate is None else [spec.teammate])],
@@ -191,6 +195,11 @@ def fake_worker_env(
         spec.reward_config,
         spec.termination_config,
     )
+    recording._write(
+        "worker",
+        {"url": spec.url, "seed": spec.seed, "opponents": len(spec.opponents)},
+    )
+    return recording
 
 
 def read_records(record_dir: Path, name: str) -> dict[int, list[dict[str, Any]]]:

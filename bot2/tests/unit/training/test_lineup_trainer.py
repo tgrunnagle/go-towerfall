@@ -26,7 +26,7 @@ import pytest
 from bot.gym import SteppedVecEnv, stepped_env
 from bot.models import RoomSettings
 from bot.training.lineups.numpy_policy import export_weights
-from bot.training.lineups.spec import load_spec
+from bot.training.lineups.spec import LineupSpecError, load_spec
 from bot.training.lineups.trainer import (
     COMMITTED_REGISTRY_DIR,
     CommittedRegistryError,
@@ -234,6 +234,67 @@ class TestLineupTrainer:
         ] == [("off", None), ("off", None), ("either", 5)]
         [snapshot] = result.snapshots
         assert snapshot.hyperparameters["kill_target"]["kills"] == 2
+
+    def test_lineups_share_workers_and_servers(self, tmp_path: Path) -> None:
+        """Each lineup's rooms are split over workers_per_lineup workers with seeds of
+        their own, the workers are shared over the servers in turn, and an episode
+        counts for its lineup whichever worker played it."""
+        records = tmp_path / "records"
+        records.mkdir()
+        trainer = make_trainer(
+            tmp_path,
+            spec=write_spec(tmp_path / "spec.yaml", workers_per_lineup=2),
+            record_dir=records,
+            server_url=["http://fake-a", "http://fake-b"],
+            stop_after=ROLLOUT,
+        )
+        result = trainer.run()
+
+        workers = [w for _, [w] in sorted(read_records(records, "worker").items())]
+        assert [w["url"] for w in workers] == ["http://fake-a", "http://fake-b"] * 2
+        assert [w["opponents"] for w in workers] == [1, 1, 2, 2]
+        assert len({w["seed"] for w in workers}) == 4
+        assert len(result.lineups) == len(result.episodes) == 2
+        rooms = trainer.spec.rooms_per_worker
+        before = list(result.episodes)
+        # One episode ends in the last room of each lineup's second worker
+        dones = np.zeros(4 * rooms, dtype=bool)
+        dones[[2 * rooms - 1, 4 * rooms - 1]] = True
+        episode = {"episode": {"outcome": "win"}}
+        trainer.on_step(dones, [episode if done else {} for done in dones])
+        assert result.episodes == [before[0] + 1, before[1] + 1]
+
+    @pytest.mark.parametrize(
+        ("rooms", "servers", "fits"),
+        [
+            (62, 1, True),  # 2 x 2 x 62 + 8 for the gate = 256
+            (63, 1, False),
+            (128, 2, False),  # 256 on each, and the gate's 8 on the last
+            (124, 2, True),
+            (128, 3, True),  # 256, 128 and 128 + 8
+        ],
+    )
+    def test_rooms_must_fit_the_servers(
+        self, tmp_path: Path, rooms: int, servers: int, fits: bool
+    ) -> None:
+        """A run whose workers and gate need more rooms than a server holds is
+        refused before any worker starts, not at its first snapshot."""
+        trainer = make_trainer(
+            tmp_path,
+            spec=write_spec(
+                tmp_path / "spec.yaml",
+                workers_per_lineup=2,
+                rooms_per_worker=rooms,
+                gate={"config": {**small_gate(), "num_envs": 8}, "previous": []},
+            ),
+            server_url=[f"http://fake-{i}" for i in range(servers)],
+        )
+        if fits:
+            trainer._check_server_rooms()
+            return
+        with pytest.raises(LineupSpecError, match="rooms_per_worker: .*at most 256"):
+            trainer.run()
+        assert trainer.env is None
 
     def test_progress_lines_count_kills_and_deaths(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -819,7 +880,7 @@ class TestLineupTrainer:
         assert kwargs == {
             "registry_path": tmp_path / "registry",
             "out_dir": tmp_path / "out",
-            "server_url": "http://fake",
+            "server_url": ["http://fake"],
             "init_model_id": "ppo_gen_000",
             "stop_after": 3000,
             "resume": tmp_path / "checkpoint.zip",

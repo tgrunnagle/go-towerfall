@@ -1,24 +1,29 @@
-# The champion pipeline config that trains bots to use the game's mechanics.
+# The champion pipeline config that trains the shipped bots, with the game's mechanics.
 #
-# One lineage of the hard difficulty, deciding every 240 ms, that starts from the three
-# shipped models: its first run trains champion 3. Most of its matches are first to 5 kills
-# with respawns, an item drops every 3 seconds, and the rewards make items and arrows matter
-# without letting a bot stall or farm them. A champion must beat every combination of the
-# last two generations. config/pipeline.yaml documents every field.
+# One lineage of three champions, the easy, medium and hard bots, all deciding every 80 ms.
+# Champion 0 is a new network that starts by imitating the rule-based bot. Every champion
+# must beat the rule-based bot, in one life and first to 5 kills, and each must beat every
+# combination of the champions before it, over all the scenarios. Most of a run's matches are
+# first to 5 kills with respawns, an item drops every 3 seconds, and the rewards make items and
+# arrows matter without letting a bot stall or farm them. config/pipeline.yaml documents every
+# field.
+#
+# A run steps 720 rooms, more than one game server holds: start 4 and give --url for each.
 #
 #   uv run python scripts/train_pipeline.py config/mechanics.yaml --difficulty hard \
-#       --url http://localhost:<backend port> --out checkpoints/mechanics
+#       --url http://localhost:<port> --url http://localhost:<port> ... \
+#       --out checkpoints/mechanics
 
-# The version of config/pipeline.yaml, whose mix and rewards this config shares.
-recipe_version: 2
+recipe_version: 3
 
 difficulties:
   - name: hard
-    decision_steps: 3            # 12 ticks, 240 ms, the shipped models' interval
-    start_models: [ppo_gen_000, ppo_gen_001, ppo_gen_002]
+    decision_steps: 1            # 4 ticks, 80 ms
 
-champions_per_lineage: 5         # the three start models count
-budget_decisions: 20000000
+champions_per_lineage: 3
+budget_decisions: 200000000      # champion 0, a new network
+later_budget_decisions: 80000000 # the others: on a longer schedule the learning rate and
+                                 # entropy stay high, and one-life play levels off
 seed: 0
 
 scenarios:
@@ -34,7 +39,8 @@ gate:
   thresholds:
     rule_based: 0.80
   episodes:
-    rule_based: 224
+    rule_based: 448
+    rule_based_main: 1024
   combinations:
     generations: 2
     targets:                     # a row per number of opponents, a column per generation back
@@ -45,21 +51,29 @@ gate:
     episodes: 448
   kill_target:
     kills: 5
-    threshold: 0.55
+    threshold: 0.55              # against the newest champion
+    rule_based: 0.55             # against the rule-based bot, champion 0 too
     episodes: 448
     max_episode_steps: 1500
-  num_envs: 16
+  num_envs: 32
   max_episode_steps: 750
   ticks_per_step: 4
   seed: 0
 
 challenger:
-  # Only read for a champion 0: this lineage keeps the shipped models' network, which this
-  # must match.
   network:
+    kind: slots
     hidden_sizes: [256, 256]
-    activation: tanh
-  rooms_per_worker: 30           # 8 lineups x 30 rooms, plus the gate's 16: the server's 256
+    activation: relu
+  # Champion 0 only: it copies the rule-based bot, then learns to beat it.
+  imitation:
+    steps: 6000000
+    fade_steps: 10000000
+  # Neither is part of the recipe, so a resumed lineage may change them. From champion 1 on
+  # there are 8 lineups: 24 worker processes, 720 rooms on 4 servers. Champion 0 has 4
+  # lineups, and trains faster with 6 workers each.
+  workers_per_lineup: 3
+  rooms_per_worker: 30
   learning_rate:
     start: 3.0e-4
     floor: 0.1
@@ -70,8 +84,8 @@ challenger:
     n_steps: 256
     batch_size: 4096
     n_epochs: 4
-    gamma: 0.995                 # the shipped models' values, stated because a new network
-    gae_lambda: 0.975            # would otherwise train at PPOConfig's 0.99 and 0.95
+    gamma: 0.998                 # a horizon of 40 s at 80 ms
+    gae_lambda: 0.98
   free_for_all_reward:
     kill_reward: 0.3
     win_reward: 1.0
@@ -95,6 +109,6 @@ challenger:
       self_landing_radius_px: 60
   item_drop_interval_sec: 3      # in every lineup's rooms with items; not in the gate's
   max_episode_steps: 750         # of the other lineups
-  snapshot_interval: 1000000
-  checkpoint_interval: 2000000
+  snapshot_interval: 10000000
+  checkpoint_interval: 5000000
   scenario_episodes: 20

@@ -130,6 +130,8 @@ class WorkerConfig:
             none; it draws as the seat after the opponent seats
         kill_target: Kills that win a match of a kill-target lineup; None for one
             life or last one standing
+        imitate: Label each step with what the rule-based bot would have done in the
+            learner's place, until told to stop
     """
 
     index: int
@@ -150,6 +152,7 @@ class WorkerConfig:
     env_factory: Callable[[WorkerEnvSpec], Any] = field(default=stepped_env)
     teammates: tuple[tuple[str, ...], ...] = ()
     kill_target: int | None = None
+    imitate: bool = False
 
     @property
     def seats(self) -> tuple[tuple[str, ...], ...]:
@@ -309,13 +312,26 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
                 scenario_episodes=config.scenario_episodes,
             )
         )
+        labels = None
+        if config.imitate:
+            from bot.training.imitation_labels import LABEL_KEY, ImitationLabels
+
+            labels = ImitationLabels(config.num_envs)
         while True:
             command, data = connection.recv()
             if command == "reset":
                 connection.send(env.reset())
             elif command == "step":
+                chosen = None if labels is None else labels.label(env)
                 env.step_async(data)
-                connection.send(env.step_wait())
+                result = env.step_wait()
+                if labels is not None and chosen is not None:
+                    labels.episodes_ended(result[2])
+                    for info, label in zip(result[3], chosen, strict=True):
+                        info[LABEL_KEY] = label
+                connection.send(result)
+            elif command == "stop_imitating":
+                labels = None
             elif command == "snapshot":
                 policies[data.model_id] = data.weights
                 decision_ticks[data.model_id] = data.decision_ticks

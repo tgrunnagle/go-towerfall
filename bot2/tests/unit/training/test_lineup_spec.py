@@ -585,9 +585,8 @@ class TestLineupSpec:
             check_spec(load_spec(self._write(tmp_path, values)).spec, registry)
 
     def test_network_base_spec(self) -> None:
-        """AC2.1 of #507: config/network_base.yaml is champion 0's run of
-        config/mechanics.yaml with a new 256 x 256 tanh network, but for its gate, its
-        recipe and how often it saves, and trains 20,000,000 decisions."""
+        """AC2.1 of #507: config/network_base.yaml trains a new 256 x 256 tanh network
+        for 20,000,000 decisions of 240 ms, with no gate."""
         config = Path(__file__).resolve().parents[3] / "config"
         spec = load_spec(config / "network_base.yaml").spec
         assert spec.init_model_id is None
@@ -598,16 +597,12 @@ class TestLineupSpec:
         assert spec.planned_steps == spec.stop_step == 20_000_000
         assert spec.gate is None
 
+        # It trains with the rewards of the shipped bots
         champion_0 = load_pipeline_config(config / "mechanics.yaml").challenger_spec(
             "hard", 0, [], 0
         )
-        differs = {
-            name
-            for name in LineupSpec.model_fields
-            if getattr(spec, name) != getattr(champion_0, name)
-        }
-        # The run seed counts the difficulty, as config/pipeline.yaml says.
-        assert differs == {"gate", "recipe", "seed", "snapshot_interval"}
+        for name in ("kill_target", "free_for_all_reward", "scenarios"):
+            assert getattr(spec, name) == getattr(champion_0, name)
 
     def test_stationary_seat(self, tmp_path: Path) -> None:
         """AC1.2: a stationary seat sends no events; [stationary, rule_based] is a

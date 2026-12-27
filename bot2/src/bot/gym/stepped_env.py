@@ -1004,6 +1004,10 @@ class SteppedVecEnv(VecEnv):
         """One env's current episode: timesteps, deaths, kills, opponent deaths."""
         return self._trackers[env_index].get_episode_stats()
 
+    def held_controls(self, env_index: int) -> Controls:
+        """The controls the agent holds in one env's room (`controls_in_effect`)."""
+        return self._rooms[env_index].previous_controls
+
     def sim_time_ms(self, env_index: int) -> int:
         """The sim time of one env's room, in milliseconds."""
         return self._rooms[env_index].sim_time_ms

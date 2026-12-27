@@ -75,15 +75,13 @@ from bot.training.lineups.spec import (
     LineupSpec,
     Rewards,
     TeamRewards,
-    plays_kill_target,
 )
 from bot.training.lineups.trainer import (
-    COMMITTED_REGISTRY_DIR,
     GATES_DIR,
     STOP_FILE,
     LineupTrainer,
 )
-from bot.training.policy_rollout import Policy
+from bot.training.policy_rollout import Policy, PolicyEvaluation
 from bot.training.recipe import recipe_settings
 from bot.training.registry import (
     Difficulty,
@@ -416,10 +414,34 @@ class TestPipelineConfig:
         assert spec.stop_step == spec.planned_steps == 30_000_000
 
     @pytest.mark.parametrize(
-        ("name", "version", "gamma"), [("pipeline", 2, None), ("mechanics", 2, 0.995)]
+        ("name", "version", "gamma", "network", "rule_based", "servers"),
+        [
+            (
+                "pipeline",
+                2,
+                None,
+                NetworkConfig(kind="mlp", hidden_sizes=[256, 256], activation="tanh"),
+                None,
+                1,
+            ),
+            (
+                "mechanics",
+                3,
+                0.998,
+                NetworkConfig(kind="slots", hidden_sizes=[256, 256], activation="relu"),
+                0.55,
+                4,
+            ),
+        ],
     )
     def test_committed_configs(
-        self, name: str, version: int, gamma: float | None
+        self,
+        name: str,
+        version: int,
+        gamma: float | None,
+        network: NetworkConfig,
+        rule_based: float | None,
+        servers: int,
     ) -> None:
         """AC2.1 of #506: the runs of champion 0 and of a later one play the new
         mix, with its rewards, and the later one's gate has the kill-target cell.
@@ -430,12 +452,14 @@ class TestPipelineConfig:
         config = load_pipeline_config(_BOT2 / "config" / f"{name}.yaml")
         assert config.recipe_version == version
         kill_target = GateKillTarget(
-            kills=5, threshold=0.55, episodes=448, max_episode_steps=1_500
+            kills=5,
+            threshold=0.55,
+            rule_based=rule_based,
+            episodes=448,
+            max_episode_steps=1_500,
         )
         for difficulty in config.difficulties:
-            assert config.recipe_spec(difficulty.name).network == NetworkConfig(
-                kind="mlp", hidden_sizes=[256, 256], activation="tanh"
-            )
+            assert config.recipe_spec(difficulty.name).network == network
             for champion in (0, 3):
                 previous = [f"ppo_gen_{i:03d}" for i in range(champion)]
                 spec = config.challenger_spec(difficulty.name, champion, previous, 0)
@@ -471,36 +495,44 @@ class TestPipelineConfig:
                 assert spec.team_reward == TeamRewards()
                 assert spec.gate is not None
                 assert spec.gate.config.kill_target == kill_target
-                rooms = len(spec.lineups) * spec.rooms_per_worker
-                assert rooms + spec.gate.config.num_envs <= 256, "one server's rooms"
+                on_last = (
+                    len(spec.lineups)
+                    * spec.workers_per_lineup
+                    // servers
+                    * spec.rooms_per_worker
+                )
+                assert on_last + spec.gate.config.num_envs <= 256, "a server's rooms"
 
     def test_mechanics_config(self) -> None:
-        """AC2.1 of #506: config/mechanics.yaml trains champion 3 of hard at the
-        shipped models' interval, network and discount, against a gate of
-        combinations."""
+        """#513: config/mechanics.yaml trains one lineage of three champions, the easy,
+        medium and hard bots. Champion 0 starts by imitating the rule-based bot, every
+        champion has to beat it in one life and first to 5, and a later one every
+        combination of those before it."""
         config = load_pipeline_config(_BOT2 / "config" / "mechanics.yaml")
         [hard] = config.difficulties
-        shipped = ModelRegistry(COMMITTED_REGISTRY_DIR)
-        models = [shipped.get_metadata(model_id) for model_id in hard.start_models]
-        assert hard.start_models == ["ppo_gen_000", "ppo_gen_001", "ppo_gen_002"]
-        assert (hard.name, hard.decision_ticks) == ("hard", 12)
-        assert {m.decision_ticks for m in models} == {12}
+        assert (hard.name, hard.decision_ticks, hard.start_models) == ("hard", 4, [])
+        assert config.champions_per_lineage == 3
 
-        network = config.recipe_spec("hard").network
-        spec = config.challenger_spec("hard", 3, hard.start_models, 1000)
-        assert spec.init_model_id == "ppo_gen_002"
-        assert (spec.ppo.gamma, spec.ppo.gae_lambda) == (0.995, 0.975)
-        for model in models:
-            core = model.hyperparameters["core"]
-            assert (core["gamma"], core["gae_lambda"]) == (0.995, 0.975)
-            assert network == NetworkConfig.model_validate(
-                model.hyperparameters["network"]
-            )
-        assert spec.gate is not None
-        assert spec.gate.config.combinations is not None
-        # Five of the eight kinds of match play to the kill target
-        assert [plays_kill_target(lineup) for lineup in spec.lineups].count(True) == 5
-        assert len(spec.lineups) == 8
+        lineage = ["ppo_gen_000", "ppo_gen_001"]
+        for champion in range(3):
+            previous = lineage[:champion]
+            spec = config.challenger_spec("hard", champion, previous, 1000)
+            assert (spec.imitation is None) == (champion > 0)
+            assert spec.gate is not None
+            cells = ChampionGate(
+                spec.gate.config, gate_layouts(), lambda *a, **k: PolicyEvaluation()
+            ).plan(spec.gate.previous)
+            played = {
+                (c.opponents, c.team, c.kills): c.threshold
+                for c in cells
+                if c.episodes is not None
+            }
+            assert played[("rule_based",), False, None] == 0.80
+            assert played[("rule_based",), False, 5] == 0.55
+            for model_id in previous:
+                assert played[(model_id,), False, None] >= 0.55
+                assert played[(model_id,) * 3, False, None] >= 0.28
+                assert ((model_id,) * 2, True, None) in played
 
     @pytest.mark.parametrize(
         ("difficulty", "fingerprint"),
@@ -663,6 +695,31 @@ class TestChampionPipeline:
         )
         assert five.lineups[1] == [["ppo_gen_004", "ppo_gen_003", "ppo_gen_002"]]
 
+    def test_imitation_is_champion_0s(self) -> None:
+        """With imitation, champion 0 plays the rule-based bot for one life in place of
+        a stationary target, and a later champion, which starts from a model, does not
+        imitate."""
+        values = config_values()
+        values["challenger"]["imitation"] = {"steps": 100, "fade_steps": 100}
+        config = PipelineConfig.model_validate(values)
+        zero, one = (config.challenger_spec("easy", k, ["gen_0"], 0) for k in (0, 1))
+        assert zero.imitation is not None and zero.imitation.end == 200
+        assert zero.lineups[0] == [["rule_based"]]
+        assert one.imitation is None
+
+    def test_later_budget(self) -> None:
+        """later_budget_decisions is the budget, and the schedules' length, of every
+        run after champion 0."""
+        config = PipelineConfig.model_validate(
+            config_values(budget_decisions=1000, later_budget_decisions=300)
+        )
+        zero = config.challenger_spec("easy", 0, [], 0)
+        assert zero.stop_step == zero.planned_steps == 1000
+        one = config.challenger_spec("easy", 1, ["gen_0"], 700)
+        assert one.stop_step == one.planned_steps == 1000
+        two = config.challenger_spec("easy", 2, ["gen_0", "gen_1"], 900)
+        assert two.stop_step == two.planned_steps == 1200
+
     COMBINATIONS = {"generations": 2, "targets": [[0.5, 0.5]], "episodes": 8}
 
     @staticmethod
@@ -700,9 +757,10 @@ class TestChampionPipeline:
             ["rule_based_varied + rule_based_varied"],
         )
         assert formats(three) == (
-            ["latest", "pool", "rule_based_varied", "gen_2 + pool", "rule_based"],
+            ["latest", "pool", "rule_based_varied", "gen_2 + pool"],
             [
                 "gen_2/gen_1/gen_0",
+                "rule_based",
                 "gen_2 + gen_1 + pool",
                 "2v2: gen_2 + pool with latest",
             ],
@@ -710,6 +768,7 @@ class TestChampionPipeline:
         # With one previous champion, it plays both of the crowd's champion seats.
         assert formats(one)[1] == [
             "gen_0",
+            "rule_based",
             "gen_0 + gen_0 + pool",
             "2v2: gen_0 + pool with latest",
         ]

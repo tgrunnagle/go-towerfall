@@ -123,6 +123,9 @@ CHANGES: dict[str, list[Change]] = {
         }.items()
     ],
     "team_reward": [challenger(team_reward={"teammate_kill_reward": 0.5})],
+    "imitation": [
+        challenger(imitation={"steps": 1_000, "fade_steps": 500}),
+    ],
     "max_episode_steps": [challenger(max_episode_steps=800)],
     "kill_target": [
         challenger(kill_target={}),
