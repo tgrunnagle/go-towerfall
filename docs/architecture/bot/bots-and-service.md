@@ -57,6 +57,7 @@ or `lava`, so such a state is never over and has no low gravity or lava.
 |-----------|-------------|
 | [base_bot.py](../../../bot2/src/bot/bots/base_bot.py) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot`, `RuleBasedBotConfig`, `LIVE_RULE_BASED_CONFIG`, `RuleBasedBotRunner` - Heuristic opponent for training and live rooms |
+| [rule_based_controls.py](../../../bot2/src/bot/bots/rule_based_controls.py) | `RuleBasedControls` - What the rule-based bot would choose in a policy's place, as controls, for [imitation](lineups.md#lineup-trainer-traininglineups) |
 | [neural_net_bot.py](../../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()` - Aiming over the server's arrow flight |
 | [geometry.py](../../../bot2/src/bot/geometry.py) | `wrapped_displacement()` - The shorter way to a point, across the room or around its edge |
@@ -73,8 +74,8 @@ rule-based bot closes in on, aims at and shoots only players of the other team, 
 is nearer, and it dodges only [enemy
 arrows](actions-and-observation.md#egocentric-observation-observationegocentricpy), never a
 teammate's. Neural network bots see teams in their observation (`teammate` in each player slot,
-`enemy` in each arrow slot); a lineup run's team lineups train on them, but no shipped model has been
-trained so.
+`enemy` in each arrow slot); a lineup run's team lineups train on them, as the runs of the shipped
+medium and hard models did.
 
 **RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows.
 `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the
@@ -262,18 +263,17 @@ difficulty, an unknown key, a value of another type or out of range (`aim_error_
 model that did not load. So a bot's mark never names a difficulty that it does not play.
 
 **Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the
-service's image contains. Three ship, `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`: the generations 5,
-9 and 12 of one PPO run that decides every 240 ms (`decision_ticks` 12), tagged `easy`, `medium` and
-`hard`, each as champion 0, in their metadata, which the shipped difficulty map plays at those difficulties. Each beats the
-rule-based bot (`LIVE_RULE_BASED_CONFIG`), and a harder one by more: the decisive win rates of their
-recorded evaluations against it, 1,792 episodes each on every map and scenario, are 0.56, 0.67 and
-0.76. `/bots/models` lists the three, and adding a `neural_network` bot of any other model answers
+service's image contains. Three ship, `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`: the champions
+0, 1 and 2 of one lineage of `config/mechanics.yaml`, which decides every 80 ms (`decision_ticks` 4), tagged `easy`, `medium` and
+`hard`, each as champion 0, in their metadata, which the shipped difficulty map plays at those difficulties. Each passed
+the [champion gate](champion-gate.md), so it beats the rule-based bot of the reference config, in one
+life and first to 5 kills, and every combination of the easier ones, on every map and scenario. `/bots/models` lists the three, and adding a `neural_network` bot of any other model answers
 400, "Model '<id>' is not available". Loading a model can run code from its file, so models come
 only through a reviewed PR, which copies one there from the registry it was trained in (see the
 [bot2 README](../../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not
 load or fit, if the shipped map does not have each difficulty play a shipped model of that
-difficulty, or if the 95% Wilson intervals of those win rates are not above 0.5 and each above the
-easier difficulty's. The model files are stored in Git LFS, and the image build fails when one is an
+difficulty, or if a model's recorded gate does not show, by the 95% Wilson interval, that it beats the
+rule-based bot and every easier model. The model files are stored in Git LFS, and the image build fails when one is an
 LFS pointer rather than the model; it builds with no models, and fails without
 `bot2/models/index.yaml`.
 

@@ -8,9 +8,9 @@
 #     bot_type: neural_network
 #     model_id: <id>
 #
-# The three models are generations of one PPO run that decides every 240 ms, each winning
-# more of its decided games against the rule-based bot than the one before (their
-# metadata's evaluations): 0.56 for easy, 0.67 for medium and 0.76 for hard.
+# The three models are the champions 0, 1 and 2 of one lineage of config/mechanics.yaml,
+# which decides every 80 ms. Each passed the champion gate: it beats the rule-based bot, in
+# one life and first to 5 kills, and the easier models (their metadata's evaluations).
 easy:
   bot_type: neural_network
   model_id: ppo_gen_000

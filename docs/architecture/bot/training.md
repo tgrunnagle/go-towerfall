@@ -153,14 +153,16 @@ its `sections()`. A model saved with it needs the module to load
 ([model formats](registry.md#model-registry-trainingregistry)), and `numpy_policy.py` repeats its
 forward pass, so the two change together.
 
-The pipeline configs (`config/pipeline.yaml`, `config/mechanics.yaml`) train an `mlp` of 256 × 2
-with tanh, as the shipped models are, because no candidate met the rule for replacing it: win more
+`config/mechanics.yaml` trains a `slots` network of 256 × 2 with relu, the kind that did best against
+the rule-based bot in the comparison below. `config/pipeline.yaml` trains an `mlp` of 256 × 2 with
+tanh, because no candidate met the rule for replacing it: win more
 one-life matches than it loses in every pairing of its models with the 256 × 2 ones, after equal
 runs of `config/network_base.yaml` (three seeds a network, 20 million decisions each). Slots was
 ahead in 5 of the 9 pairings (50.3% of the decisive matches) and 512 × 2 with tanh in 6 (50.8%).
 Both did better in matches to 5 kills, about 55%, and slots did best against the rule-based bot. By
 the same rule, a `gamma` of 0.998 (ahead in 7 of 9) and a learning rate starting at 1.5e-4 (ahead in
-none) did not replace the values that `config/mechanics.yaml` trains with. The results, training
+none) did not replace the 0.995 and 3e-4 of that spec (`mechanics.yaml` uses 0.998, as it decides three
+times as often). The results, training
 curves and six of the models are in
 [`bot2/reference/network_comparison/`](../../../bot2/reference/network_comparison/README.md), to
 measure new runs against.

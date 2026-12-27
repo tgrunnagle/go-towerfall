@@ -1,18 +1,18 @@
 {
   "model_id": "ppo_gen_001",
   "generation": 1,
-  "created_at": "2026-12-24T04:24:24.479559Z",
-  "training_duration_seconds": 15879.125000000004,
-  "opponent_model_id": "ppo_gen_008",
+  "created_at": "2026-12-27T06:42:10.636299Z",
+  "training_duration_seconds": 1321.9015427749837,
+  "opponent_model_id": "ppo_gen_003",
   "training_metrics": {
-    "total_episodes": 121336,
-    "total_timesteps": 21001472,
-    "average_reward": 0.16398995535714286,
-    "average_episode_length": 140.13950892857142,
-    "win_rate": 0.5920758928571429,
-    "average_kills": 0.5943080357142857,
-    "average_deaths": 0.29017857142857145,
-    "kills_deaths_ratio": 2.048076923076923
+    "total_episodes": 78636,
+    "total_timesteps": 100113840,
+    "average_reward": 0.6924308035714286,
+    "average_episode_length": 33.015625,
+    "win_rate": 0.859375,
+    "average_kills": 0.8616071428571429,
+    "average_deaths": 0.13616071428571427,
+    "kills_deaths_ratio": 6.327868852459017
   },
   "hyperparameters": {
     "core": {
@@ -20,20 +20,21 @@
       "n_steps": 256,
       "batch_size": 4096,
       "n_epochs": 4,
-      "gamma": 0.995,
-      "gae_lambda": 0.975,
+      "gamma": 0.998,
+      "gae_lambda": 0.98,
       "clip_range": 0.2,
       "clip_range_vf": null,
-      "ent_coef": 0.006499754666666667,
+      "ent_coef": 0.006497767,
       "vf_coef": 0.5,
       "max_grad_norm": 0.5
     },
     "network": {
+      "kind": "slots",
       "hidden_sizes": [
         256,
         256
       ],
-      "activation": "tanh",
+      "activation": "relu",
       "ortho_init": true
     },
     "training": {
@@ -42,8 +43,8 @@
       "target_kl": null
     },
     "lineup_spec": {
-      "name": "medium-champion-0",
-      "sha256": "0cf41865a0522414ab82ddf4666e72c34ea0d9dd11f2e085c54d926b3f6b01ea"
+      "name": "hard-champion-1",
+      "sha256": "cec0d1ea1066c87eef4257ce69bba336dfe9636fc9ada1bac98f3dc23d037ace"
     },
     "learning_rate_schedule": {
       "start": 0.0003,
@@ -53,8 +54,8 @@
       "start": 0.01,
       "end": 0.003
     },
-    "planned_steps": 42000000,
-    "num_envs": 128,
+    "planned_steps": 140088320,
+    "num_envs": 720,
     "one_v_one_reward": {
       "kill_reward": 1.0,
       "death_penalty": -1.0,
@@ -62,10 +63,11 @@
       "stomp_kill_reward": null,
       "win_reward": 0.0,
       "teammate_kill_reward": 0.0,
-      "arrow_pickup_reward": 0.0,
       "item_pickup_reward": 0.0,
-      "arrow_pickup_reward_limit": 1,
-      "arrow_pickup_reward_window_sec": 3.0
+      "arrows_held_reward": 0.0,
+      "arrows_held_cap": 2,
+      "self_landing_penalty": 0.0,
+      "self_landing_radius_px": 60.0
     },
     "free_for_all_reward": {
       "kill_reward": 0.3,
@@ -74,10 +76,11 @@
       "stomp_kill_reward": null,
       "win_reward": 1.0,
       "teammate_kill_reward": 0.0,
-      "arrow_pickup_reward": 0.0,
       "item_pickup_reward": 0.0,
-      "arrow_pickup_reward_limit": 1,
-      "arrow_pickup_reward_window_sec": 3.0
+      "arrows_held_reward": 0.0,
+      "arrows_held_cap": 2,
+      "self_landing_penalty": 0.0,
+      "self_landing_radius_px": 60.0
     },
     "team_reward": {
       "kill_reward": 1.0,
@@ -86,10 +89,28 @@
       "stomp_kill_reward": null,
       "win_reward": 0.0,
       "teammate_kill_reward": 0.25,
-      "arrow_pickup_reward": 0.0,
       "item_pickup_reward": 0.0,
-      "arrow_pickup_reward_limit": 1,
-      "arrow_pickup_reward_window_sec": 3.0
+      "arrows_held_reward": 0.0,
+      "arrows_held_cap": 2,
+      "self_landing_penalty": 0.0,
+      "self_landing_radius_px": 60.0
+    },
+    "kill_target": {
+      "kills": 5,
+      "max_episode_steps": 1500,
+      "reward": {
+        "kill_reward": 1.0,
+        "death_penalty": -1.0,
+        "timestep_penalty": -0.002,
+        "stomp_kill_reward": null,
+        "win_reward": 1.0,
+        "teammate_kill_reward": 0.0,
+        "item_pickup_reward": 0.02,
+        "arrows_held_reward": 0.05,
+        "arrows_held_cap": 2,
+        "self_landing_penalty": -0.02,
+        "self_landing_radius_px": 60.0
+      }
     }
   },
   "architecture": {
@@ -109,37 +130,204 @@
   },
   "checkpoint_path": "models/ppo_gen_001/model.zip",
   "format": "sb3",
-  "notes": "medium: generation ppo_gen_009 of one 240 ms run (out/medium/challenger-0); decisive win rate 0.671 vs rule_based over 1,792 gate episodes",
+  "notes": "Champion 1 of the hard lineage of config/mechanics.yaml, shipped as medium",
   "evaluations": [
     {
       "opponent": "rule_based",
       "num_opponents": 1,
       "teammate": null,
-      "episodes": 1792,
-      "wins": 1061,
-      "losses": 520,
-      "draws": 211,
-      "win_rate": 0.5920758928571429,
-      "win_rate_low": 0.5691484458977688,
-      "win_rate_high": 0.6146094233613065,
+      "kill_target": null,
+      "episodes": 448,
+      "wins": 385,
+      "losses": 61,
+      "draws": 2,
+      "win_rate": 0.859375,
+      "win_rate_low": 0.8241207208181427,
+      "win_rate_high": 0.8885186213980845,
       "play": {
-        "wins_by_arrow": 414,
-        "wins_by_stomp": 647,
+        "wins_by_arrow": 238,
+        "wins_by_stomp": 147,
         "wins_without_kill": 0,
-        "losses_by_arrow": 384,
-        "losses_by_stomp": 71,
-        "losses_by_other": 65,
-        "trades": 7,
-        "avg_catches": 0.056361607142857144,
-        "avg_shots": 5.226004464285714,
-        "avg_dashes": 7.450334821428571,
-        "avg_arrow_pickups": 3.1199776785714284,
-        "avg_item_pickups": 0.020647321428571428
+        "losses_by_arrow": 53,
+        "losses_by_stomp": 8,
+        "losses_by_other": 0,
+        "trades": 1,
+        "avg_catches": 0.14285714285714285,
+        "avg_shots": 1.640625,
+        "avg_dashes": 1.8236607142857142,
+        "avg_arrow_pickups": 0.40625,
+        "avg_item_pickups": 0.0
+      }
+    },
+    {
+      "opponent": "ppo_gen_000",
+      "num_opponents": 1,
+      "teammate": null,
+      "kill_target": null,
+      "episodes": 448,
+      "wins": 300,
+      "losses": 144,
+      "draws": 4,
+      "win_rate": 0.6696428571428571,
+      "win_rate_low": 0.6248087012607918,
+      "win_rate_high": 0.7115924789158122,
+      "play": {
+        "wins_by_arrow": 157,
+        "wins_by_stomp": 143,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 95,
+        "losses_by_stomp": 47,
+        "losses_by_other": 2,
+        "trades": 10,
+        "avg_catches": 0.10044642857142858,
+        "avg_shots": 2.5892857142857144,
+        "avg_dashes": 3.5379464285714284,
+        "avg_arrow_pickups": 0.7410714285714286,
+        "avg_item_pickups": 0.011160714285714286
+      }
+    },
+    {
+      "opponent": "ppo_gen_000",
+      "num_opponents": 2,
+      "teammate": null,
+      "kill_target": null,
+      "episodes": 448,
+      "wins": 226,
+      "losses": 220,
+      "draws": 2,
+      "win_rate": 0.5044642857142857,
+      "win_rate_low": 0.4583255917695155,
+      "win_rate_high": 0.5505270708667109,
+      "play": {
+        "wins_by_arrow": 113,
+        "wins_by_stomp": 98,
+        "wins_without_kill": 15,
+        "losses_by_arrow": 132,
+        "losses_by_stomp": 80,
+        "losses_by_other": 8,
+        "trades": 11,
+        "avg_catches": 0.13616071428571427,
+        "avg_shots": 4.133928571428571,
+        "avg_dashes": 5.828125,
+        "avg_arrow_pickups": 1.7723214285714286,
+        "avg_item_pickups": 0.03125
+      }
+    },
+    {
+      "opponent": "ppo_gen_000",
+      "num_opponents": 3,
+      "teammate": null,
+      "kill_target": null,
+      "episodes": 448,
+      "wins": 182,
+      "losses": 263,
+      "draws": 3,
+      "win_rate": 0.40625,
+      "win_rate_low": 0.3617551142898428,
+      "win_rate_high": 0.4523389703494021,
+      "play": {
+        "wins_by_arrow": 81,
+        "wins_by_stomp": 98,
+        "wins_without_kill": 3,
+        "losses_by_arrow": 163,
+        "losses_by_stomp": 93,
+        "losses_by_other": 7,
+        "trades": 11,
+        "avg_catches": 0.16964285714285715,
+        "avg_shots": 4.700892857142857,
+        "avg_dashes": 6.984375,
+        "avg_arrow_pickups": 2.404017857142857,
+        "avg_item_pickups": 0.022321428571428572
+      }
+    },
+    {
+      "opponent": "ppo_gen_000",
+      "num_opponents": 2,
+      "teammate": "itself",
+      "kill_target": null,
+      "episodes": 448,
+      "wins": 316,
+      "losses": 128,
+      "draws": 4,
+      "win_rate": 0.7053571428571429,
+      "win_rate_low": 0.6615403377688719,
+      "win_rate_high": 0.7456821434975437,
+      "play": {
+        "wins_by_arrow": 140,
+        "wins_by_stomp": 93,
+        "wins_without_kill": 83,
+        "losses_by_arrow": 70,
+        "losses_by_stomp": 48,
+        "losses_by_other": 10,
+        "trades": 8,
+        "avg_catches": 0.109375,
+        "avg_shots": 4.243303571428571,
+        "avg_dashes": 6.196428571428571,
+        "avg_arrow_pickups": 2.122767857142857,
+        "avg_item_pickups": 0.017857142857142856
+      }
+    },
+    {
+      "opponent": "rule_based",
+      "num_opponents": 1,
+      "teammate": null,
+      "kill_target": 5,
+      "episodes": 448,
+      "wins": 431,
+      "losses": 17,
+      "draws": 0,
+      "win_rate": 0.9620535714285714,
+      "win_rate_low": 0.940075311809864,
+      "win_rate_high": 0.9761752710395709,
+      "play": {
+        "wins_by_arrow": 208,
+        "wins_by_stomp": 223,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 15,
+        "losses_by_stomp": 2,
+        "losses_by_other": 0,
+        "trades": 33,
+        "avg_catches": 1.0178571428571428,
+        "avg_shots": 10.674107142857142,
+        "avg_dashes": 11.549107142857142,
+        "avg_arrow_pickups": 5.78125,
+        "avg_item_pickups": 0.140625
+      }
+    },
+    {
+      "opponent": "ppo_gen_000",
+      "num_opponents": 1,
+      "teammate": null,
+      "kill_target": 5,
+      "episodes": 448,
+      "wins": 390,
+      "losses": 56,
+      "draws": 2,
+      "win_rate": 0.8705357142857143,
+      "win_rate_low": 0.8362711471219846,
+      "win_rate_high": 0.8984998516848086,
+      "play": {
+        "wins_by_arrow": 198,
+        "wins_by_stomp": 192,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 32,
+        "losses_by_stomp": 24,
+        "losses_by_other": 0,
+        "trades": 34,
+        "avg_catches": 0.8080357142857143,
+        "avg_shots": 15.962053571428571,
+        "avg_dashes": 21.310267857142858,
+        "avg_arrow_pickups": 8.841517857142858,
+        "avg_item_pickups": 0.27455357142857145
       }
     }
   ],
-  "git_commit": "6b1d70765bc33c0bb9140ab3ef035c9468e8fab1",
-  "decision_ticks": 12,
+  "git_commit": null,
+  "decision_ticks": 4,
   "difficulty": "medium",
-  "champion": 0
+  "champion": 0,
+  "recipe": {
+    "version": 3,
+    "fingerprint": "9fe85046d93b65cdb794b41671b6931712e0f2c6b281c147c515668d0d017548"
+  }
 }

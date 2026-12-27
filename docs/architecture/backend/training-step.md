@@ -64,7 +64,8 @@ Response:
 }
 ```
 
-**Per room**, in request order and one after another:
+**Per room**, with the rooms of a request stepped and encoded concurrently and answered in request
+order:
 1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken`
    must be the token of the player who created the room, the one `POST /api/createGame` returned
    (`forbidden`); a player that joined the room cannot step it. The room must be a stepped room;

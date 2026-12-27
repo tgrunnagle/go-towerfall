@@ -43,7 +43,13 @@ def main() -> int:
         choices=("easy", "medium", "hard"),
         help="The difficulty whose lineage this run trains; the config must list it",
     )
-    parser.add_argument("--url", required=True, help="Game server's base URL")
+    parser.add_argument(
+        "--url",
+        required=True,
+        action="append",
+        help="Game server's base URL; repeat it to share the workers over several "
+        "servers, each of which holds at most 256 rooms",
+    )
     parser.add_argument(
         "--out",
         type=Path,

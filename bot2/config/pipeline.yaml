@@ -38,9 +38,9 @@ difficulties:
     #     rule_based: 0.70
   - name: medium
     decision_steps: 3   # 12 ticks, 240 ms
-    # start_models: [ppo_gen_000, ppo_gen_001]
   - name: hard
     decision_steps: 1   # 4 ticks, 80 ms
+    # start_models: [ppo_gen_000, ppo_gen_001]
 
 champions_per_lineage: 5     # a lineage is complete after this many champions
 budget_decisions: 30000000   # a run that trains this far past its start without a

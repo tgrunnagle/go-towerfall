@@ -365,6 +365,33 @@ def lineup_label(lineup: Lineup) -> str:
     return f"2v2: {seats} with {mates}"
 
 
+class ImitationSettings(BaseModel):
+    """How long and how strongly a new learner imitates the rule-based bot.
+
+    Steps are counted from the learner's start, step 0.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    steps: int = Field(gt=0, description="Steps that learn from the labels alone")
+    fade_steps: int = Field(
+        gt=0, description="Steps after those over which the labels' weight falls to 0"
+    )
+    weight: float = Field(
+        1.0, gt=0, description="The labels' weight in the loss as PPO's loss starts"
+    )
+
+    @property
+    def end(self) -> int:
+        """The step from which the labels are not used."""
+        return self.steps + self.fade_steps
+
+    def weight_at(self, step: int) -> float:
+        """The labels' weight in the loss at a step."""
+        faded = max(step - self.steps, 0) / self.fade_steps
+        return self.weight * max(1.0 - faded, 0.0)
+
+
 class LineupSpec(RoomSettings):
     """A lineup trainer run, as its spec file describes it.
 
@@ -394,8 +421,16 @@ class LineupSpec(RoomSettings):
         description="The new network's kind, hidden sizes and activation, without "
         "init_model_id",
     )
+    imitation: ImitationSettings | None = Field(
+        None,
+        description="Start a new network by imitating the rule-based bot; needs a "
+        "run with no init_model_id",
+    )
     lineups: list[Lineup] = Field(
-        min_length=1, description="One worker process each: its rooms' seats"
+        min_length=1, description="The seats of each lineup's rooms"
+    )
+    workers_per_lineup: int = Field(
+        1, ge=1, description="Worker processes each lineup's rooms are split over"
     )
     rooms_per_worker: int = Field(16, ge=1, description="Rooms each worker steps")
     decision_steps: int = Field(
@@ -508,6 +543,11 @@ class LineupSpec(RoomSettings):
                 f"{DEFAULT_TICKS_PER_STEP} ticks is a decision every "
                 f"{self.decision_ticks} ticks, above the {MAX_TICKS_PER_STEP} "
                 "(1 s) a model can record"
+            )
+        if self.imitation is not None and self.init_model_id is not None:
+            raise ValueError(
+                "imitation is how a new network starts: leave it out of a run with "
+                "init_model_id"
             )
         if self.stop_step > self.planned_steps:
             raise ValueError(

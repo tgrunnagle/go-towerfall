@@ -20,6 +20,8 @@
 | [worker.py](../../../bot2/src/bot/training/lineups/worker.py) | `run_worker()` - A worker process, stepping one lineup's rooms |
 | [vec_env.py](../../../bot2/src/bot/training/lineups/vec_env.py) | `LineupVecEnv` - The parent's `VecEnv` over the workers |
 | [trainer.py](../../../bot2/src/bot/training/lineups/trainer.py) | `LineupTrainer` - Learner, snapshots, checkpoints and resume |
+| [imitation.py](../../../bot2/src/bot/training/imitation.py) | `ImitationPPO`, `imitation_loss()` - PPO that first copies the rule-based bot |
+| [imitation_labels.py](../../../bot2/src/bot/training/imitation_labels.py) | `ImitationLabels` - The labels, made in the workers |
 | [train_lineups.py](../../../bot2/scripts/train_lineups.py) | The script that runs a spec |
 
 The CLI trains against one opponent in one process. The lineup trainer trains one learner on 1v1,
@@ -38,7 +40,7 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `OpponentPool.draw` makes it, whose rule-based share plays `rule_based_varied`). A seat holds at
   most one of the two rule-based stages, `pool` counting as `rule_based_varied`. An episode keeps
   the model it drew until it ends.
-- **Lineup**: the seats of one worker's rooms. One seat is a 1v1 room, with one-life episodes; more
+- **Lineup**: the seats of a worker's rooms. One seat is a 1v1 room, with one-life episodes; more
   than one is a free-for-all, which the last one standing wins
   (`TerminationConfig.last_one_standing`).
 - **Kill-target lineup** (`SeatLineup`): a lineup of seats written as a mapping, `{seats: [seat, ...],
@@ -105,8 +107,8 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   scenarios a run allows dealt in a shuffled order that gives each map an equal share; see Scenarios
   under [Stepped vector environment](gym.md#stepped-vector-environment-gymstepped_envpy).
 - **Lineup trainer**: `LineupTrainer`, the multi-process trainer that runs a spec.
-  `train_lineups.py` parses the arguments and calls it: the spec, `--url` (the game server's base
-  URL), `--registry`, `--out` (the checkpoint directory), `--resume` (a checkpoint of the run to
+  `train_lineups.py` parses the arguments and calls it: the spec, `--url` (a game server's base
+  URL, repeatable to spread the workers over several servers), `--registry`, `--out` (the checkpoint directory), `--resume` (a checkpoint of the run to
   continue) and `--device` (the learner's torch device, default `auto`) are its own;
   `--init-model-id` and `--stop-after <steps>` (counted from the starting model's steps) override
   the spec, for short runs (`--stop-after` must be at least 1). It exits 2 on bad arguments, an
@@ -120,9 +122,22 @@ and never below `floor` times its start; the entropy coefficient moves linearly 
 to `entropy.end`. Both are measured from the starting model's steps, not from 0 and not from a
 checkpoint's, so a resumed run continues on them.
 
-**Workers.** One worker process per lineup steps its rooms (`rooms_per_worker`, seeded with the
-spec's seed plus the worker's index) on the parent's commands, through `LineupVecEnv`, whose envs
-are every worker's rooms in the order of the lineups. A worker's frozen policies run in numpy
+**Imitation.** With `imitation` in its spec (`ImitationSettings`; refused with `init_model_id`), a new
+network first learns to play as the rule-based bot does. The learner plays every step itself, and
+its workers label each with the controls the bot would have chosen there: `RuleBasedControls`, the
+bot asked at the learner's decision with the keys the learner holds, its aim rounded to the nearest
+bucket. For the first `steps` the policy learns from the labels alone (`imitation_loss`, the labels'
+negative log-likelihood per control; the aim counts only where the bot lets a shot go, and a dead
+player has no label), while the value function learns from the returns. Over the next `fade_steps`
+PPO's own loss is on too and the labels' weight falls linearly from `weight` (default 1.0) to 0.
+Then the workers stop labelling and the run is plain PPO. The learner is an `ImitationPPO` in every
+run, and saves an ordinary PPO model.
+
+**Workers.** `workers_per_lineup` worker processes (default 1) step each lineup's rooms
+(`rooms_per_worker` each, seeded with the spec's seed plus the worker's index) on the parent's commands, through `LineupVecEnv`, whose envs
+are every worker's rooms in the order of the lineups. The workers are dealt to the `--url` servers in
+turn, and the last server also runs the evaluations and gates; a run that would put more than
+`MAX_SERVER_ROOMS` (256) rooms on one is refused before any worker starts (`LineupSpecError`). A worker's frozen policies run in numpy
 (`NumpyPolicy`, a copy of an SB3 actor of either
 [network kind](training.md#network-kinds-slot_networkpy), any `hidden_sizes` and activation in
 `ACTIVATION_FUNCTIONS`; for a slot network `PolicyWeights.slots` holds the encoders). Each copy

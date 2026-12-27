@@ -21,7 +21,7 @@
 | [recipe.py](../../../bot2/src/bot/training/recipe.py) | `NOT_RECIPE`, `recipe_settings()`, `recipe_fingerprint()`, `changed_settings()` - The recipe and its fingerprint |
 | [train_pipeline.py](../../../bot2/scripts/train_pipeline.py) | The script that runs a pipeline config |
 | [pipeline.yaml](../../../bot2/config/pipeline.yaml) | The pipeline config, with the defaults |
-| [mechanics.yaml](../../../bot2/config/mechanics.yaml) | The config of one hard lineage from the shipped models |
+| [mechanics.yaml](../../../bot2/config/mechanics.yaml) | The config that trains the shipped bots: one lineage of three champions |
 
 The lineup trainer registers every snapshot, whatever its strength. The champion pipeline trains a
 line of models that each beat the last, for one difficulty per run. Difficulty, champion and
@@ -34,7 +34,7 @@ does. Its own terms:
   It stops at the first snapshot that passes the champion gate.
 - **Champion pipeline**: the process that trains one difficulty's lineage. Pipelines of different
   difficulties may share an output directory and run at once (`ChampionPipeline`, run by
-  `scripts/train_pipeline.py <config> --difficulty <d> --url <server> --out <dir> [--resume]
+  `scripts/train_pipeline.py <config> --difficulty <d> --url <server> [--url <server> ...] --out <dir> [--resume]
   [--device <d>]`, which gives torch 2 threads, as the worker processes are the parallelism, and
   quiets `httpx`'s log to warnings).
 
@@ -60,10 +60,12 @@ validated whole, so one file serves the runs of every difficulty it lists. `--di
 before `--out` is touched, naming it and the config file, and the script exits 2.
 [bot2/config/pipeline.yaml](../../../bot2/config/pipeline.yaml) is the maintainer's pipeline: easy
 at 6 decision steps (480 ms), medium at 3 (240 ms) and hard at 1 (80 ms).
-[bot2/config/mechanics.yaml](../../../bot2/config/mechanics.yaml) trains one lineage, hard at 3
-decision steps, on from the three shipped models, with a budget of 20,000,000 decisions and a gate
-with `combinations`. Both have `recipe_version` 2: a `kill_target` block (first to 5 kills, at most
-120 s) whose [reward](gym.md#reward-function-gymrewardpy) pays for items and arrows held and charges
+[bot2/config/mechanics.yaml](../../../bot2/config/mechanics.yaml) trains one lineage of three
+champions, the shipped easy, medium and hard bots, at 1 decision step (80 ms), with a budget of
+200,000,000 decisions for champion 0 and 80,000,000 for the others. Champion 0 is a new `slots` network that starts by
+[imitation](lineups.md#lineup-trainer-traininglineups), and the gate has `combinations` and a
+`rule_based` threshold in its `kill_target` block. It has `recipe_version` 3 and `pipeline.yaml` 2.
+Both have a `kill_target` block (first to 5 kills, at most 120 s) whose [reward](gym.md#reward-function-gymrewardpy) pays for items and arrows held and charges
 time and self-landings, `item_drop_interval_sec: 3`, and a kill-target cell in the gate. A match
 stalled to its limit returns less than one lost 4 to 5 in half the time.
 
@@ -83,7 +85,7 @@ the record (an older one), a list with a model not yet held. One listed twice, o
 `champions_per_lineage`, is a config error.
 
 **The recipe** is the settings that decide how a lineage's models are trained: every field of champion
-0's lineup spec apart from `NOT_RECIPE` (the gate, seed, budget, rooms per worker, intervals,
+0's lineup spec apart from `NOT_RECIPE` (the gate, seed, budget, rooms per worker, workers per lineup, intervals,
 evaluations, notes, lineups and starting model), so a field added to the spec is in it unless listed
 there. `recipe_version` numbers it. The **fingerprint** is the SHA-256 of the settings that differ
 from their default, as sorted JSON, so a setting added to the code later leaves it as it was, and a
@@ -117,7 +119,7 @@ which starts as a copy of its lineage's champions (`copy_model`), so the lineage
 champions and each run has a registry of its own, as "the pool is the registry" needs. Its spec is
 the template with the difficulty's `decision_steps`, the scenarios, its seed, its lineups, its recipe, and a
 `gate` of the difficulty's gate config and the lineage's newest three champions, newest first. Its
-stop step is `budget_decisions` past its starting model's steps, which is also its planned step,
+stop step is `budget_decisions` (after champion 0 `later_budget_decisions`, if set) past its starting model's steps, which is also its planned step,
 where its schedules end. Each lineup has one seat unless noted (`challenger_lineups`):
 
 | Run | Starts from | Lineups |
@@ -134,7 +136,12 @@ up to three opponents and 2v2, gives a run after champion 0 three more lineups:
 |---|---|---|
 | Champion 0 | `[stationary]`, `[rule_based]`, `[rule_based_varied]` | the free-for-all |
 | Champion *k* | `[latest]`, `[pool]`, `[rule_based_varied]` | the previous champions' seat, the free-for-all |
-| Champion *k*, gate with `combinations` | `[latest]`, `[pool]`, `[rule_based_varied]`, `[rule_based]`, the free-for-all of `[champion k-1]` and `[pool]` | the previous champions' seat, a free-for-all of `[champion k-1]`, `[champion k-2]` (*k*-1 without one) and `[pool]`, and 2v2 with teammate `[latest]` against `[champion k-1]` and `[pool]` |
+| Champion *k*, gate with `combinations` | `[latest]`, `[pool]`, `[rule_based_varied]`, the free-for-all of `[champion k-1]` and `[pool]` | the previous champions' seat, `[rule_based]`, a free-for-all of `[champion k-1]`, `[champion k-2]` (*k*-1 without one) and `[pool]`, and 2v2 with teammate `[latest]` against `[champion k-1]` and `[pool]` |
+
+With `imitation` in the template, champion 0's `[stationary]` lineup is `[rule_based]` for one life
+instead, and later runs, which start from a model, do not imitate. The one-life `[rule_based]` lineup
+keeps up what the gate's first cell asks: without one in its mix, a run gets better first to 5 and
+against the champions, and worse at one life against the rule-based bot.
 
 Without the block, `combinations` does not change the lineups. The block is part of the recipe, but
 the gate and the lineups are not, so adding `combinations` beside the block, or taking it away,
@@ -172,7 +179,9 @@ from a fresh champion 0, so no lineage depends on another. Give each run its own
 a `task compose DEPLOY_NAME=<difficulty>` deployment for its `--url`: a run on `pipeline.yaml`
 uses 4 × 32 + 16 = 144 stepped rooms for champion 0 and 5 × 32 + 16 = 176 after, and one server
 holds at most 256 ([HTTP API](../backend/http-api.md)). Eight lineups, with `kill_target` and
-`combinations`, fit only with a `rooms_per_worker` of at most 30, as in `mechanics.yaml` (8 × 30 + 16 = 256).
+`combinations`, fit only with a `rooms_per_worker` of at most 30 (8 × 30 + 16 = 256). A run with
+more workers takes several servers, a `--url` for each: `mechanics.yaml` has 3 workers per lineup, 720
+rooms from champion 1 on, for 4 servers.
 
 > **Warning.** Upgrade every checkout that uses an `--out` before using it with this layout. A
 > checkout from before recipes refuses a `lineage.json` that has them, as an unknown key. A still

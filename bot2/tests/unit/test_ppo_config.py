@@ -324,13 +324,8 @@ core:
             PPOConfig.from_yaml(str(yaml_path))
 
     def test_network_kind_default(self) -> None:
-        """AC1.5 of #507: the shipped models load, and a config without `kind` builds
-        an `mlp`, the network of the shipped models."""
+        """AC1.5 of #507: a config without `kind` builds an `mlp`."""
         import torch
-        from stable_baselines3 import PPO
-
-        from bot.training.lineups.trainer import COMMITTED_REGISTRY_DIR
-        from bot.training.registry import ModelRegistry
 
         network = {"hidden_sizes": [256, 256], "activation": "tanh"}
         config = PPOConfig.model_validate({"network": network})
@@ -341,12 +336,22 @@ core:
             "activation_fn": torch.nn.Tanh,
             "ortho_init": True,
         }
-        built = PPO("MlpPolicy", FixedSpacesEnv(), **kwargs)
+
+    def test_shipped_models_have_their_recorded_network(self) -> None:
+        """The shipped models load, and the network their metadata names is theirs."""
+        from stable_baselines3 import PPO
+
+        from bot.training.lineups.trainer import COMMITTED_REGISTRY_DIR
+        from bot.training.registry import ModelRegistry
 
         shipped = ModelRegistry(COMMITTED_REGISTRY_DIR)
         models = shipped.list_models()
         assert len(models) == 3
         for entry in models:
+            config = PPOConfig.model_validate(
+                {"network": entry.hyperparameters["network"]}
+            )
+            built = PPO("MlpPolicy", FixedSpacesEnv(), **config.to_sb3_kwargs())
             model, _ = shipped.get_sb3_model(entry.model_id, device="cpu")
             assert str(model.policy) == str(built.policy)
             built.policy.load_state_dict(model.policy.state_dict())

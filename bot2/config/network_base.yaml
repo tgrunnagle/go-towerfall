@@ -1,8 +1,8 @@
 # The lineup spec that networks and hyperparameters are compared with, in equal runs.
 #
-# A new hard bot, deciding every 240 ms, trained as champion 0 of config/mechanics.yaml
-# is (its lineups, rewards, PPO settings and schedules), but without a gate, so that
-# every run trains for the same number of decisions. A run to compare is a copy of this
+# A new bot, deciding every 240 ms, from no imitation and without a gate, so that every
+# run trains for the same number of decisions. Its rewards are those of
+# config/mechanics.yaml. A run to compare is a copy of this
 # file that changes the setting on trial (network, ppo.gamma or learning_rate.start) and
 # seed, and nothing else: train three seeds of each. A run's seed and the next three seed
 # its workers, so keep the seeds of two runs at least 4 apart.

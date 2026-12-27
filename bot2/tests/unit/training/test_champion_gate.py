@@ -579,6 +579,37 @@ class TestChampionGate:
         assert failed.cells[-1].cell == last
         assert failed.not_run == []
 
+    @pytest.mark.parametrize("previous", [[], P])
+    def test_rule_based_kill_target_cell(self, previous: list[str]) -> None:
+        """#513: with a rule_based threshold every model, champion 0 too, also has to
+        win kill-target matches against the rule-based bot: a model that wins one life
+        but not the matches fails."""
+        block = {"kills": 3, "rule_based": 0.6, "episodes": 64}
+        config = GateConfig(kill_target=block)
+        gate = ChampionGate(config, LAYOUTS, ScriptedPlayer({}))
+        cells = [c for c in gate.plan(previous) if c.kill_target is not None]
+        assert [(c.name, c.opponents, c.threshold, c.episodes) for c in cells] == [
+            ("rule-based kill target", ("rule_based",), 0.6, 64),
+            *([("kill target", (P[0],), 0.55, 64)] if previous else []),
+        ]
+
+        def run(rate: float) -> GateResult:
+            rates = {
+                cell.opponents: (0.95, 0.0)
+                for cell in gate.plan(previous)
+                if cell.kill_target is None
+            }
+            rates[("first to 3", "rule_based")] = (rate, 0.0)
+            if previous:
+                rates[("first to 3", P[0])] = (0.95, 0.0)
+            return _run(ScriptedPlayer(rates), previous=previous, config=config)
+
+        assert run(0.95).passed
+        failed = run(0.3)
+        assert not failed.passed
+        assert failed.cells[-1].cell == cells[0]
+        assert failed.not_run == cells[1:]
+
     def test_kill_target_rooms_respawn(self) -> None:
         """The cell's rooms play to its kills, at its own step limit."""
         envs: list[FakeScenarioEnv] = []

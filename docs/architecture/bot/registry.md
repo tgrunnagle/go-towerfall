@@ -138,8 +138,8 @@ registry holds a champion. The [champion
 pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) promotes them
 (`register_copy()`), once the [champion
 gate](champion-gate.md#champion-gate-trainingchampion_gatepy) has passed them. The
-[shipped models](bots-and-service.md#bot-service-service) are the exception: three snapshots of one
-run that the pipeline did not promote, each copied with its difficulty and champion 0 as tags, so
+[shipped models](bots-and-service.md#bot-service-service) are the champions 0, 1 and 2 of one hard
+lineage, each copied with the difficulty it plays and champion 0 as tags, so
 that [balance](balance.md) and `bot model list` treat it as its difficulty's champion.
 
 `ModelMetadata.recipe` (`RecipeVersion`) is the

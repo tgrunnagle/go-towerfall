@@ -11,13 +11,14 @@ import logging
 import runpy
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
 import torch
 import yaml
 from stable_baselines3 import PPO
+from stable_baselines3.common.distributions import MultiCategoricalDistribution
 
 from bot.config import NetworkConfig
 from bot.slot_network import SlotExtractor
@@ -28,6 +29,8 @@ from bot.training.champion_pipeline import (
     PipelineExit,
     lineup_trainer_factory,
 )
+from bot.training.imitation import ImitationPPO, imitation_loss
+from bot.training.imitation_labels import AIMED, NO_AIM
 from bot.training.lineups import trainer as trainer_module
 from bot.training.lineups.spec import load_spec
 from bot.training.lineups.trainer import LineupTrainer
@@ -205,6 +208,94 @@ class TestLineupTrainer:
         for part in ("players", "arrows", "patches"):
             name = f"pi_features_extractor.{part}.0.weight"
             assert not torch.equal(kept[name], after[name]), f"{part} did not train"
+
+    @requires_server
+    def test_new_network_imitates_the_rule_based_bot(
+        self, server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#513: with `imitation` a new network comes to choose what the rule-based bot
+        would, on rooms of a real match, each lineup's split over two workers that share
+        two server addresses. Then the labels stop and it goes on as plain PPO."""
+        ModelRegistry(tmp_path / "registry")
+        rooms = 8
+        rollout = N_STEPS * rooms * 4
+        spec_path = tmp_path / "spec.yaml"
+        spec_path.write_text(
+            yaml.safe_dump(
+                {
+                    "network": {
+                        "kind": "slots",
+                        "hidden_sizes": [64, 64],
+                        "activation": "relu",
+                    },
+                    "imitation": {"steps": 20 * rollout, "fade_steps": rollout},
+                    "seed": 513,
+                    "rooms_per_worker": rooms,
+                    "workers_per_lineup": 2,
+                    "planned_steps": 75_000_000,
+                    "stop_step": 75_000_000,
+                    "max_episode_steps": 150,
+                    "learning_rate": {"start": 1.0e-3},
+                    "entropy": {"start": 0.01, "end": 0.003},
+                    "ppo": {"n_steps": N_STEPS, "batch_size": 320},
+                    "snapshot_interval": 10**9,
+                    "checkpoint_interval": 10**9,
+                    "lineups": [
+                        [["rule_based"]],
+                        [["rule_based_varied"], ["rule_based_varied"]],
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        # Per update with labels: the loss on them before it, and the labels' kinds
+        losses: list[float] = []
+        kinds: set[int] = set()
+        train = ImitationPPO._train_with_labels
+
+        def recording(learner: ImitationPPO, labels: Any, *args: Any) -> None:
+            kinds.update(np.unique(labels[..., -1]).tolist())
+            batches = list(learner._minibatches(labels))
+            with torch.no_grad():
+                losses.append(
+                    float(
+                        np.mean(
+                            [
+                                imitation_loss(
+                                    cast(
+                                        MultiCategoricalDistribution,
+                                        learner.policy.get_distribution(
+                                            data.observations
+                                        ),
+                                    ),
+                                    batch,
+                                ).item()
+                                for data, batch in batches
+                            ]
+                        )
+                    )
+                )
+            train(learner, labels, *args)
+
+        monkeypatch.setattr(ImitationPPO, "_train_with_labels", recording)
+        trainer = LineupTrainer(
+            load_spec(spec_path),
+            registry_path=tmp_path / "registry",
+            out_dir=tmp_path / "out",
+            server_url=[server_url, server_url],
+            stop_after=22 * rollout,
+            device="cpu",
+        )
+        result = trainer.run()
+
+        assert trainer.steps == 22 * rollout
+        assert len(losses) == 21
+        assert {NO_AIM, AIMED} <= kinds, "the bot walked and also shot"
+        # An untrained policy is at the log of the choices, about 7.6 in all
+        assert losses[0] > 6.0
+        assert losses[-1] < 0.6 * losses[0], losses
+        assert trainer.learner is not None and trainer.learner.imitation is None
+        assert all(episodes >= 1 for episodes in result.episodes), result.episodes
 
     @requires_server
     def test_kill_target_lineups_train(

@@ -40,7 +40,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import numpy as np
-from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecEnv
 
@@ -71,6 +70,7 @@ from bot.training.champion_gate import (
     GateResult,
     server_layouts,
 )
+from bot.training.imitation import ImitationPPO
 from bot.training.lineups.numpy_policy import PolicyWeights, export_weights
 from bot.training.lineups.seats import (
     LATEST,
@@ -82,6 +82,7 @@ from bot.training.lineups.seats import (
 from bot.training.lineups.spec import (
     LearningRateSchedule,
     Lineup,
+    LineupSpecError,
     Rewards,
     SpecFile,
     TeamLineup,
@@ -118,6 +119,9 @@ logger = logging.getLogger(__name__)
 COMMITTED_REGISTRY_DIR = Path(__file__).resolve().parents[4] / "models"
 """The committed registry, `bot2/models/` (the shipped models), which runs must not
 write to."""
+
+MAX_SERVER_ROOMS = 256
+"""The most stepped rooms a game server holds at once (its MaxSteppedRooms)."""
 
 LOG_INTERVAL_ROLLOUTS = 50
 """Rollouts between the log lines of each lineup's win rate."""
@@ -308,7 +312,7 @@ class _Run:
     pool: OpponentPool
     start: ModelMetadata | None
     env: LineupVecEnv
-    learner: PPO
+    learner: ImitationPPO
 
 
 class _EndRun(Exception):  # noqa: N818  a signal, not an error
@@ -357,7 +361,7 @@ class LineupTrainer:
         *,
         registry_path: str | Path,
         out_dir: str | Path,
-        server_url: str,
+        server_url: str | Sequence[str],
         init_model_id: str | None = None,
         stop_after: int | None = None,
         resume: str | Path | None = None,
@@ -376,7 +380,9 @@ class LineupTrainer:
             registry_path: The run's registry, any registry of matching models
                 that holds the starting model
             out_dir: Where checkpoints go, and where a STOP file stops the run
-            server_url: The game server's base URL
+            server_url: The game server's base URL, or several servers' that share
+                the workers in turn; the last, which has the fewest, also runs the
+                evaluations and gates
             init_model_id: The starting model, in place of the spec's
             stop_after: Steps to train from the starting model's steps, in place
                 of the spec's stop step
@@ -385,18 +391,22 @@ class LineupTrainer:
             worker_env_factory: Builds each worker's environment; a module-level
                 function, since it is sent to the worker
             eval_env_factory: Builds each evaluation's environment (stepped rooms
-                on `server_url` if None)
+                on the last server if None)
             context: The multiprocessing context of the workers (spawn if None)
             stop_file: A file whose presence stops the run (STOP in out_dir if
                 None)
             gate_player_factory: Builds each snapshot gate's cell player (the
-                gate's rooms on `server_url` if None)
+                gate's rooms on the last server if None)
             gate_layouts: Each map's layout, for the gate (read from
-                `server_url` if None)
+                the last server if None)
 
         Raises:
             CommittedRegistryError: If the registry is `bot2/models/`
+            ValueError: If server_url names no server
         """
+        server_urls = [server_url] if isinstance(server_url, str) else [*server_url]
+        if not server_urls:
+            raise ValueError("server_url: needs at least one game server")
         if is_committed_registry(registry_path):
             raise CommittedRegistryError(
                 f"The registry {registry_path} is bot2/models/, the shipped models, "
@@ -407,23 +417,23 @@ class LineupTrainer:
         self.spec = spec_file.spec
         self._registry_path = Path(registry_path)
         self._out_dir = Path(out_dir)
-        self._server_url = server_url
+        self._server_urls = server_urls
         self._init_model_id = init_model_id or self.spec.init_model_id
         self._stop_after = stop_after
         self._resume = None if resume is None else Path(resume)
         self._device = device
         self._worker_env_factory = worker_env_factory
         self._eval_env_factory = eval_env_factory or stepped_eval_env_factory(
-            server_url
+            server_urls[-1]
         )
         self._context = context
         self._stop_file = (
             self._out_dir / STOP_FILE if stop_file is None else Path(stop_file)
         )
         self._gate_player_factory = gate_player_factory or env_gate_player_factory(
-            server_url
+            server_urls[-1]
         )
-        self._gate_layouts = gate_layouts or (lambda: server_layouts(server_url))
+        self._gate_layouts = gate_layouts or (lambda: server_layouts(server_urls[-1]))
         self._layouts: dict[str, list[str]] = {}
 
         self.latest: str | None = self._init_model_id
@@ -450,7 +460,7 @@ class LineupTrainer:
         return None if self._run is None else self._run.env
 
     @property
-    def learner(self) -> PPO | None:
+    def learner(self) -> ImitationPPO | None:
         """The model being trained, once `run` has loaded it."""
         return None if self._run is None else self._run.learner
 
@@ -472,7 +482,7 @@ class LineupTrainer:
         and the workers are closed in every case.
 
         Raises:
-            LineupSpecError: If the spec does not fit the registry
+            LineupSpecError: If the spec does not fit the registry or its servers
             SteppedEnvError: If the spec has a gate and the server's maps cannot
                 be read
             WorkerError: If a worker failed, with its traceback
@@ -486,8 +496,36 @@ class LineupTrainer:
     # Setup
     # ------------------------------------------------------------------
 
+    def _check_server_rooms(self) -> None:
+        """Refuse a run whose rooms do not fit its servers, which would otherwise fail
+        only at its first snapshot, when the evaluation's rooms join the workers'.
+
+        Raises:
+            LineupSpecError: If a server would hold more than MAX_SERVER_ROOMS
+        """
+        spec = self.spec
+        workers = len(spec.lineups) * spec.workers_per_lineup
+        servers = len(self._server_urls)
+        evaluated = (
+            min(spec.rooms_per_worker, spec.eval_episodes)
+            if spec.gate is None
+            else spec.gate.config.num_envs
+        )
+        # The workers are dealt in turn, so the last server never has the most.
+        first = -(-workers // servers) * spec.rooms_per_worker
+        last = workers // servers * spec.rooms_per_worker + evaluated
+        if max(first, last) > MAX_SERVER_ROOMS:
+            raise LineupSpecError(
+                f"rooms_per_worker: {workers} workers of {spec.rooms_per_worker} rooms "
+                f"on {servers} game server(s) put up to {max(first, last)} rooms on "
+                f"one, with the {evaluated} of a snapshot's evaluation on the last; a "
+                f"server holds at most {MAX_SERVER_ROOMS}. Give more servers or "
+                "fewer rooms"
+            )
+
     def _prepare(self) -> None:
         """Check the spec, start the workers and load the learner."""
+        self._check_server_rooms()
         registry = ModelRegistry(self._registry_path)
         registry.check_model_files()
         policies = FrozenPolicies(registry, "cpu")
@@ -528,6 +566,7 @@ class LineupTrainer:
         except BaseException:
             env.close()
             raise
+        learner.imitation = self.spec.imitation
         self._run = _Run(registry, policies, pool, start, env, learner)
         self._recent = [deque(maxlen=RECENT_EPISODES) for _ in self.spec.lineups]
         self._result.lineups = self.spec.lineup_labels()
@@ -582,10 +621,11 @@ class LineupTrainer:
             spec.kill_target if plays_kill_target(lineup) else None
             for lineup in spec.lineups
         ]
+        workers = spec.workers_per_lineup
         return [
             WorkerConfig(
                 index=index,
-                url=self._server_url,
+                url=self._server_urls[index % len(self._server_urls)],
                 num_envs=spec.rooms_per_worker,
                 seed=spec.seed,
                 lineup=tuple(tuple(seat) for seat in opponent_seats(lineup)),
@@ -608,9 +648,12 @@ class LineupTrainer:
                 ),
                 scenario_episodes=spec.scenario_episodes,
                 env_factory=self._worker_env_factory,
+                imitate=spec.imitation is not None,
             )
             for index, (lineup, target) in enumerate(
-                zip(spec.lineups, targets, strict=True)
+                each
+                for each in zip(spec.lineups, targets, strict=True)
+                for _ in range(workers)
             )
         ]
 
@@ -630,7 +673,7 @@ class LineupTrainer:
 
     def _load_learner(
         self, registry: ModelRegistry, start: ModelMetadata | None, env: LineupVecEnv
-    ) -> PPO:
+    ) -> ImitationPPO:
         """The learner: the checkpoint to resume, the starting model, or a new
         network."""
         learning_rate = LearningRate(
@@ -642,7 +685,7 @@ class LineupTrainer:
             path = registry.registry_path / start.checkpoint_path
         else:
             return self._new_learner(env, learning_rate)
-        learner = PPO.load(
+        learner = ImitationPPO.load(
             path,
             env=env,
             device=self._device,
@@ -665,7 +708,9 @@ class LineupTrainer:
         )
         return learner
 
-    def _new_learner(self, env: LineupVecEnv, learning_rate: LearningRate) -> PPO:
+    def _new_learner(
+        self, env: LineupVecEnv, learning_rate: LearningRate
+    ) -> ImitationPPO:
         """A new network of the spec's `network`, at step 0, with `PPOConfig`'s
         defaults for the PPO settings the spec leaves out."""
         network = self.spec.network
@@ -677,7 +722,7 @@ class LineupTrainer:
             "ent_coef": self.spec.entropy.start,
             "device": self._device,
         }
-        learner = PPO("MlpPolicy", env, seed=self.spec.seed, **kwargs)
+        learner = ImitationPPO("MlpPolicy", env, seed=self.spec.seed, **kwargs)
         logger.info(
             "New learner: %s, hidden sizes %s, %s",
             config.network.kind,
@@ -715,10 +760,11 @@ class LineupTrainer:
         state = self._state
         try:
             logger.info(
-                "Training from %s steps to %s, %d lineups of %d rooms",
+                "Training from %s steps to %s, %d lineups of %d x %d rooms",
                 f"{self.steps:,}",
                 f"{self.stop_step:,}",
                 len(self.spec.lineups),
+                self.spec.workers_per_lineup,
                 self.spec.rooms_per_worker,
             )
             try:
@@ -746,7 +792,12 @@ class LineupTrainer:
     def on_update_boundary(self) -> None:
         """Before each rollout: entropy, snapshot, checkpoint and logging."""
         steps = self.steps
-        self._state.learner.ent_coef = self._entropy(steps)
+        learner = self._state.learner
+        learner.ent_coef = self._entropy(steps)
+        if learner.imitation is not None and steps >= learner.imitation.end:
+            logger.info("Imitation ends at %s steps", f"{steps:,}")
+            self._state.env.stop_imitating()
+            learner.imitation = None
         if steps // self.spec.snapshot_interval > self._multiples_done:
             self._take_snapshot()
             self._multiples_done = steps // self.spec.snapshot_interval
@@ -759,7 +810,8 @@ class LineupTrainer:
 
     def on_step(self, dones: np.ndarray, infos: list[dict[str, Any]]) -> bool:
         """After each step: record finished episodes; whether to go on."""
-        rooms = self.spec.rooms_per_worker
+        self._state.learner.record_labels(infos)
+        rooms = self.spec.rooms_per_worker * self.spec.workers_per_lineup
         for i in np.flatnonzero(dones):
             episode = infos[i].get("episode")
             if episode is None:

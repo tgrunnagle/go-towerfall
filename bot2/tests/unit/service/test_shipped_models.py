@@ -74,32 +74,41 @@ class TestShippedModels:
             played[difficulty] = entry.model_id
         assert sorted(played.values()) == sorted(loaded)
 
-    def test_harder_models_beat_the_rule_based_bot_more(self) -> None:
-        """AC1: each difficulty's model beats the rule-based bot, and a harder one
-        wins more: the 95% Wilson interval of its decisive win rate in its
-        recorded evaluation is above 0.5, and lies above the easier one's."""
+    def test_each_beats_the_rule_based_bot_and_the_easier_ones(self) -> None:
+        """#513: by the 95% Wilson interval of the decisive win rates its gate recorded,
+        each difficulty's model beats the rule-based bot, and every easier model, both
+        in one life and, against the rule-based bot and the next easier one, first to 5
+        kills."""
         registry = ModelRegistry(SHIPPED_MODELS)
         manager = BotManager(registry=registry, http_url="", ws_url="")
         loaded = {model.model_id: model for model in manager.list_models()}
-        difficulty_map = load_difficulty_map(
+        entries = load_difficulty_map(
             SHIPPED_MODELS / DIFFICULTY_MAP_FILE, loaded
-        )
+        ).entries()
 
-        intervals = []
-        for difficulty, entry in difficulty_map.entries().items():
-            assert isinstance(entry, NeuralNetworkEntry), difficulty
-            evaluation = next(
+        def lower_bound(model_id: str, opponent: str, kill_target: int | None) -> float:
+            """The bound in the model's recorded 1v1 matches against an opponent."""
+            [played] = [
                 e
-                for e in loaded[entry.model_id].evaluations
-                if e.opponent == "rule_based" and e.num_opponents == 1
-            )
-            assert evaluation.episodes >= 1000, difficulty
-            decisive = evaluation.wins + evaluation.losses
-            intervals.append(wilson_interval(evaluation.wins, decisive))
-        easy, medium, hard = intervals
-        assert easy[0] > 0.5
-        assert easy[1] < medium[0]
-        assert medium[1] < hard[0]
+                for e in loaded[model_id].evaluations
+                if (e.opponent, e.num_opponents, e.kill_target)
+                == (opponent, 1, kill_target)
+            ]
+            assert played.episodes >= 400, (model_id, opponent)
+            return wilson_interval(played.wins, played.wins + played.losses)[0]
+
+        easier: list[str] = []
+        for difficulty in ("easy", "medium", "hard"):
+            entry = entries[difficulty]
+            assert isinstance(entry, NeuralNetworkEntry), difficulty
+            model_id = entry.model_id
+            assert lower_bound(model_id, "rule_based", None) > 0.8, difficulty
+            assert lower_bound(model_id, "rule_based", 5) > 0.5, difficulty
+            for other in easier:
+                assert lower_bound(model_id, other, None) > 0.5, (difficulty, other)
+            if easier:
+                assert lower_bound(model_id, easier[-1], 5) > 0.5, difficulty
+            easier.append(model_id)
 
     def test_model_of_the_old_observation_is_unusable(self, tmp_path: Path) -> None:
         """AC2.1 of #422: a model built for an observation of 282 values is left

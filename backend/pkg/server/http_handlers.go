@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -1577,9 +1578,10 @@ const (
 
 // HandleTrainingStep handles POST /api/training/step: for each listed stepped room it
 // applies the given inputs, advances the room ticksPerStep ticks of sim time (or
-// resets it), and returns its state and stats, or closes the room. Rooms are stepped one after another,
-// in request order. It is a training-only API: it sends no CORS headers and is
-// registered only when the training step API is enabled.
+// resets it), and returns its state and stats, or closes the room. Rooms share nothing, so they
+// are stepped, and their results encoded, at the same time; the response lists them in request
+// order. It is a training-only API: it sends no CORS headers and is registered only when the
+// training step API is enabled.
 func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -1608,9 +1610,19 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results := make([]TrainingStepRoomResult, len(req.Rooms))
+	encoded := make([][]byte, len(req.Rooms))
+	encodeErrors := make([]error, len(req.Rooms))
+	var stepping sync.WaitGroup
+	for i, entry := range req.Rooms {
+		stepping.Go(func() {
+			results[i] = s.stepRoom(entry, req.TicksPerStep)
+			encoded[i], encodeErrors[i] = json.Marshal(results[i])
+		})
+	}
+	stepping.Wait()
+
 	steppedRoomIDs := make([]string, 0, len(req.Rooms))
 	for i, entry := range req.Rooms {
-		results[i] = s.stepRoom(entry, req.TicksPerStep)
 		if results[i].ErrorCode == "" && !entry.Close {
 			steppedRoomIDs = append(steppedRoomIDs, entry.RoomID)
 		}
@@ -1626,17 +1638,16 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 		s.serverLock.Unlock()
 	}
 
-	// Encode before writing the status, so that a state that cannot be encoded
-	// yields an error response rather than a 200 with an empty body
-	body, err := json.Marshal(TrainingStepResponse{Success: true, Rooms: results})
-	if err != nil {
+	// The results are encoded before the status is written, so that a state that cannot
+	// be encoded yields an error response rather than a 200 with an empty body
+	if err := errors.Join(encodeErrors...); err != nil {
 		// The per-room results are lost, so name the rooms at fault, which the
 		// client can reset or drop, and the rooms that were not advanced
 		var unencodable, notAdvanced []string
-		for _, result := range results {
+		for i, result := range results {
 			if result.ErrorCode != "" {
 				notAdvanced = append(notAdvanced, result.RoomID)
-			} else if _, roomErr := json.Marshal(result); roomErr != nil {
+			} else if encodeErrors[i] != nil {
 				unencodable = append(unencodable, result.RoomID)
 			}
 		}
@@ -1650,6 +1661,7 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+	body := slices.Concat([]byte(`{"success":true,"rooms":[`), bytes.Join(encoded, []byte(",")), []byte("]}"))
 	if _, err := w.Write(body); err != nil {
 		log.Printf("HandleTrainingStep: failed to write response: %v", err)
 	}
