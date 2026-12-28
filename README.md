@@ -6,16 +6,12 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 
 ![The landing page in front of a castle at dusk: the Create Game form with room name, player name, map, rounds and items, next to a preview of the chosen map](docs/images/landing-create-game.png)
 
-*The landing page: set up a game and preview its map, or join an existing one.*
-
 ![Hourglass, a desert map: a black hole's ring covers half the arena and pulls in two players while Robin takes aim](docs/images/hourglass-black-hole.png)
-
-*Hourglass: a black hole pulls in everyone within its ring. Marian leaves a trail while dashing.*
 
 | | |
 |---|---|
-| ![Sky Islands: a defeated player bursts into green particles while two others draw their bows](docs/images/sky-islands-kill.png) *Sky Islands: Marian takes out Scarlet* | ![The Keep, a castle hall: the score of the match at the top, and two players with their bows at full charge](docs/images/keep-match-score.png) *The Keep: Robin leads the match by two rounds* |
-| ![Switchback, a crystal cavern: an armed mine with a red light hangs under a ledge near Marian](docs/images/switchback-mine.png) *Switchback: a sticky mine waits under the ledge* | ![Ready player one, a meadow: Tuck stands at the centre of a black hole while two players jump clear of it](docs/images/meadow-black-hole.png) *Ready player one: Tuck is caught in a black hole* |
+| ![Sky Islands: a defeated player bursts into green particles while two others draw their bows](docs/images/sky-islands-kill.png) | ![The Keep, a castle hall: the score of the match at the top, and two players with their bows at full charge](docs/images/keep-match-score.png) |
+| ![Switchback, a crystal cavern: an armed mine with a red light hangs under a ledge near Marian](docs/images/switchback-mine.png) | ![Ready player one, a meadow with one floating floor: Robin stands on a black hole at its left end while three players draw their bows in the air](docs/images/meadow-black-hole.png) |
 
 ## Features
 
@@ -103,7 +99,8 @@ frontend at `http://localhost:24001`. A plain `docker compose up --build -d` use
 
 The Bot Service has no host port: players reach it through the backend. The game master of a
 game, at first its creator, picks a difficulty and adds and removes bots with the buttons in
-the "Bots" section of the game page. A script can add one through the API, with the game
+the window that the "Bots" button above the game opens ("Bots and teams" in a match of two
+teams). A script can add one through the API, with the game
 master's token. The room ID and the player's token are in the address of the game page
 (`roomId` and `playerToken`):
 
@@ -226,7 +223,7 @@ task release:verify VERSION=X.Y.Z
 - The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
 - With sudden death, which you can turn on when you create a match, lava rises from the bottom of the room after 40 seconds and has covered it by 60. It kills who is below its surface, so get to high ground
 - The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
-- In a match of two teams, orange and blue, the last team standing wins the round, and nobody can hurt a teammate. Who joins goes to the smaller team, and you can switch teams with T (View on a controller) before a round, between rounds and while the game master pauses, also to the bigger team. The game master also moves any player, bots included, to the other team with the "Switch team" buttons in the Teams section of the game page, as with T only outside the rounds. If a team leaves during a match, the other one wins it
+- In a match of two teams, orange and blue, the last team standing wins the round, and nobody can hurt a teammate. Who joins goes to the smaller team, and you can switch teams with T (View on a controller) before a round, between rounds and while the game master pauses, also to the bigger team. The game master also moves any player, bots included, to the other team with the "Switch team" buttons in the window that the "Bots and teams" button above the game opens, as with T only outside the rounds. If a team leaves during a match, the other one wins it
 - The leader of a match wears a crown, and with teams the whole leading team does. If items drop, a player 2 or more wins behind whoever has the most starts each round with a shield, which saves you from one death, and with teams so does every player of a team that far behind
 - Kill other players with an arrow, or by landing on them from above
 - You start each life with four arrows and can carry no more than that. Pick up arrows from the ground before they vanish after 15 seconds, or catch them in flight

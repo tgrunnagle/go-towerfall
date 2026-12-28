@@ -580,7 +580,8 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 }
 
 // loadRotation reads every map of the server, and returns them with their types, as mapType on
-// POST /api/createGame names them, and the one of mapType, which the room starts on. Every map
+// POST /api/createGame names them, and the one of mapType, which the room starts on. That one
+// may be a map that is not shipped, and then it is not in the rotation. Every map
 // must have the same canvas size, as the players and arrows of a room wrap to one.
 func loadRotation(mapType game_maps.MapType) ([]game_maps.Map, []string, game_maps.Map, error) {
 	metadata, err := game_maps.GetAllMapsMetadata()
@@ -602,9 +603,12 @@ func loadRotation(mapType game_maps.MapType) ([]game_maps.Map, []string, game_ma
 		mapTypes = append(mapTypes, strings.TrimSuffix(strings.TrimPrefix(string(md.MapType), "meta/"), ".json"))
 	}
 	if first == nil {
-		return nil, nil, nil, fmt.Errorf("unknown map %s", mapType)
+		// Not a shipped map, such as the tests' flat one. A request cannot name it (IsValidMapType)
+		if first, err = game_maps.CreateMap(mapType); err != nil {
+			return nil, nil, nil, fmt.Errorf("unknown map %s: %w", mapType, err)
+		}
 	}
-	if err := checkOneCanvasSize(rotation); err != nil {
+	if err := checkOneCanvasSize(append([]game_maps.Map{first}, rotation...)); err != nil {
 		return nil, nil, nil, err
 	}
 	return rotation, mapTypes, first, nil

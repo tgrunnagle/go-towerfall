@@ -175,7 +175,7 @@ func TestPeers_WebSocket_UnknownRoom(t *testing.T) {
 	t.Run("no peer holds it", func(t *testing.T) {
 		t.Parallel()
 		pods := startPeers(t, 2)
-		room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+		room, player, err := NewGameWithPlayer("room", "player", "testdata/flat.json")
 		if err != nil {
 			t.Fatal(err)
 		}

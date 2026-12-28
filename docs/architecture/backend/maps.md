@@ -28,7 +28,9 @@ Maps are defined as JSON metadata + ASCII layout files. The metadata (`MapMetada
 - `theme`: the art the client draws the map with (see below).
 - `layout_file`: the layout file, next to the JSON file in `meta/`.
 - `view_size`: the canvas in cells of 20 px, `x` by `y`.
-- `spawn_indices`: the spawn locations, as cells of the layout.
+- `spawn_indices`: the spawn locations, as cells of the layout. Every shipped map has at least four,
+  more than 100 px apart, so that a player at one does not
+  [occupy](rooms.md#gameroom) another (`TestCreateMapFromFile_ShippedMaps_FourSpawnsApart`).
 - `origin_index`: the cell of the layout at the canvas's top left corner. It must be (0, 0), as in
   every shipped map: `CreateMapFromFile` subtracts it from the spawn locations and `ViewLayout()`
   starts at it, but places the blocks, pads, spikes and crumbling platforms from row 0 and column 0,
@@ -56,12 +58,22 @@ on the platform in the middle. Cloud Castle (`cloud_castle`, theme `cloud`) is n
 platforms: two blocks of 8×2 cells, each with a spawn location at either end, 120 px apart so that
 one player never holds both, and 14 clouds of 4 to 12 cells that go when stood on and come back 5 s
 later, with no floor, so a player who runs out of clouds wraps around the bottom of the room. The
-others have blocks only. Bots train on the Foundry and Cloud Castle as well as on the maps with
-blocks only: a run's [room settings](../bot/gym.md#stepped-vector-environment-gymstepped_envpy)
+others have blocks only. Ready player one (`default`) is the simplest: one floor of 24 cells in the
+middle of the room (row 15, columns 8 to 31), with two spawn locations above each half of it, and
+open space all around, so a player who walks off it wraps around the room
+(`TestCreateMapFromFile_Default_NarrowFloorInTheMiddle`). Bots train on the Foundry and Cloud Castle
+as well as on the maps with blocks only: a run's [room settings](../bot/gym.md#stepped-vector-environment-gymstepped_envpy)
 spread its rooms over the maps it names, with item drops, hazards turned off and sudden death in its
 stepped rooms. A test checks that a player falling straight down from each spawn location of every
 map lands on a block and passes no pad and no spikes on the way
 (`TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes`).
+
+Most backend tests that build a room directly, as those of the items and of stomps do, use a map that
+is not shipped, `testdata/flat.json` in
+[game_maps/testdata/](../../../backend/pkg/server/game_maps/testdata/): a floor along the bottom of
+the room. No request can name it, and it is in no rotation. Tests that create the room with a
+request, as those of stepped rooms and training steps do, play on the shipped `default` map, so a
+change of that map can break them.
 
 Every map has the same canvas size, 40×30 cells (800×600 px), which a test checks
 (`TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize`): a room with [map rotation](matches.md#matches)

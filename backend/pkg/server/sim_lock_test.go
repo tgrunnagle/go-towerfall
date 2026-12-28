@@ -126,7 +126,7 @@ func (l *stallableListener) Accept() (net.Conn, error) {
 // the test sends every event.
 func addRoomWithoutTicks(t *testing.T, s *Server) (*GameRoom, *ConnectedPlayer) {
 	t.Helper()
-	room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+	room, player, err := NewGameWithPlayer("room", "player", "testdata/flat.json")
 	if err != nil {
 		t.Fatal(err)
 	}

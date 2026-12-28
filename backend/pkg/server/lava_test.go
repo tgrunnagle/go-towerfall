@@ -317,7 +317,7 @@ func TestLava_Shield_SavesOnce(t *testing.T) {
 	})
 }
 
-// fall puts a player at y below the ground of the default map, beside which the room is open
+// fall puts a player at y below the ground of the flat test map, beside which the room is open
 // down to its edge, falling at full speed.
 func (m *lavaTest) fall(id string, y float64) {
 	m.t.Helper()

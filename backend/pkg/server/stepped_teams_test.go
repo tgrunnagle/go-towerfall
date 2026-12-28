@@ -387,7 +387,7 @@ func TestNewGameRoom_Teams_RequireRoundsOrStepped(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", tt.opts...)
+			room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", tt.opts...)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tt.wantErr)
 			}

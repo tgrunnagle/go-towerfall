@@ -279,8 +279,10 @@ other stages are evaluated against themselves.
 Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges
 (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on
 the default map. Neither can win rates recorded before the 0.8 s full charge and the 15 to 40 m/s
-launch speed (#262), or before the bot dodged arrows (#225). Nothing in the metadata marks the first
-two. Models trained before #225 no longer load, since their observation size and action dims differ.
+launch speed (#262), or before the bot dodged arrows (#225), nor, on the default map, any recorded
+while its floor spanned the bottom of the room with a spawn location at each end. Nothing in the
+metadata marks these. Models trained before #225 no longer load, since their observation size and
+action dims differ.
 
 A single run keeps its opponent: the stage is switched by config, not by progress. A curriculum
 advances by itself:

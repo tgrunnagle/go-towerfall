@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ItemsDialog from './ItemsDialog';
+import './FramedDialog.css';
 import './AdvancedOptionsDialog.css';
 
 // The server refuses a longer room name (MaxRoomNameLength in backend/pkg/server/settings.go)
@@ -133,7 +134,7 @@ const AdvancedOptionsDialog = ({
 
   return (
     // React passes on the close of the window of items inside this one as if it were its own
-    <dialog ref={dialogRef} className="advanced-dialog" aria-labelledby="advanced-dialog-title" onClose={(e) => e.target === e.currentTarget && onCancel()}>
+    <dialog ref={dialogRef} className="framed-dialog advanced-dialog" aria-labelledby="advanced-dialog-title" onClose={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="advanced-dialog-header">
         <h2 id="advanced-dialog-title">Advanced options</h2>
       </div>

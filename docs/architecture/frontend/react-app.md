@@ -186,7 +186,7 @@ with the server's error and the draft. **Cancel** and Escape close it and drop t
 master can change every setting at any time: during the rounds of a match (`countdown` to
 `match_over`) the window says "A change applies next round; the room name changes at once", and
 while settings wait it says "These settings wait for the next round". While settings wait, every
-player's page says "Settings change next round" under the Settings button, until the full update of
+player's page says "Settings change next round" beside the Settings button, until the full update of
 the next round. The name it can change at any time, a round included; it takes at most 64
 characters, and with it empty or only spaces OK is disabled and a hint says "The room needs a name".
 The keys typed into the field are not the game's (see `handleKeyDown()` in GameModule.js). Everyone else sees the
@@ -203,12 +203,10 @@ button, drops the window's draft, calls `resumeMatch()` and closes it once the s
 O does nothing for anyone else, in other phases, or typed into a text field; a checkbox of the window does not take it. The
 controls on the game page list O.
 
-Below that row the page renders [BotsPanel](#botspanel-componentsbotspaneljs), the "Bots" section,
-which shows the room's bots and gives the game master buttons to add and remove them, and in a match
-room with teams [TeamsPanel](#teamspanel-componentsteamspaneljs), the "Teams" section. `GameModule`
-passes the teams to the page through `onTeamsChange`, as it passes the game master: from the
-`scores` of the newest full update, and null in a room without teams, where the page has no Teams
-section.
+Beside "Settings" the page has the button of
+[BotsTeamsDialog](#botsteamsdialog-componentsbotsteamsdialogjs), the window of the room's bots and
+teams. `GameModule` passes the teams to the page through `onTeamsChange`, as it passes the game
+master: from the `scores` of the newest full update, and null in a room without teams.
 
 **Role.** The page takes whether this person plays or spectates from `onSpectatorChange`, and from
 the URL until the first full update. The rest of the page below follows it at once when the person
@@ -220,12 +218,29 @@ collapsed. A spectator sees neither, but "You are spectating", that Play makes i
 training room), how to mute with M, and in a training
 room "Training Mode - Nx Speed", "Max Duration" and "Max Kills" from the training URL parameters.
 
+### BotsTeamsDialog ([components/BotsTeamsDialog.js](../../../frontend/src/components/BotsTeamsDialog.js))
+
+A button above the game, beside "Settings", and the window it opens over the page, framed like the
+window of settings, with the sections [BotsPanel](#botspanel-componentsbotspaneljs) and
+[TeamsPanel](#teamspanel-componentsteamspaneljs). GamePage renders it with the room ID, the player
+token from the URL, the teams from `onTeamsChange`, and whether the player is the game master.
+
+- **Name:** the button and the window are called "Bots", "Teams" or "Bots and teams", by the
+  sections the window has.
+- **Sections:** the bots are left out while their list cannot be had, as in a deployment without the
+  Bot Service, and for others than the game master while there is no bot. The teams are there only
+  in a match room with teams. With neither there is no button, and an open window closes.
+- **Focus:** the window takes the focus itself as it opens, not its first control, so that the keys
+  of the game change nothing in it.
+- **Closing:** Close and Escape. The button does not keep the focus that the browser gives back to
+  it, so Space dashes and does not open the window again.
+
 ### BotsPanel ([components/BotsPanel.js](../../../frontend/src/components/BotsPanel.js))
 
-The "Bots" section above the game, below the room's info: the room's bots of the Bot Service, by
-name. GamePage renders it with the room ID, the player token from the URL, and whether the player is
-the game master. React draws it, not the game engine, as everything around the canvas (see [Hybrid
-Design](overview.md#hybrid-design)).
+The "Bots" section of the window: the room's bots of the Bot Service by name, one below the other.
+Its state is that of the hook `useBots()`, which BotsTeamsDialog calls, so that the list is asked for
+while the window is closed too. React draws it, not the game engine, as everything around the canvas
+(see [Hybrid Design](overview.md#hybrid-design)).
 
 - **Everybody in the game** sees the name of each bot, in the order they were added. Only the game
   master sees a "Remove" button at each, the "Difficulty" choice and "Add bot". They come and go
@@ -240,9 +255,7 @@ Design](overview.md#hybrid-design)).
   canvas, the kill feed and the match score show that name. "Bot 3 (H)" takes the number 3 as "Bot
   3" does.
 - **The list** is asked for with `listBots()` when the page opens, after each click, and every 10 s,
-  so that the page shows what others did. Only the answer to the newest request is shown. The
-  section is hidden while the list cannot be had, so a deployment without the Bot Service shows
-  none. For others than the game master it is hidden while there is no bot.
+  so that the page shows what others did. Only the answer to the newest request is shown.
 - **While a request runs** its button is disabled, until the list after it is there, so the next
   name counts the bot just added. A refusal shows the server's error, such as "This game has the
   most bots it can have", and clears with the next click.
@@ -251,9 +264,8 @@ Design](overview.md#hybrid-design)).
 
 ### TeamsPanel ([components/TeamsPanel.js](../../../frontend/src/components/TeamsPanel.js))
 
-The "Teams" section above the game, below the "Bots" section, only in a match room with teams.
-GamePage renders it with the room ID, the player token from the URL, the teams from `onTeamsChange`,
-and whether the player is the game master.
+The "Teams" section of the window, below the "Bots" section, only in a match room with teams: the
+players of each team, one below the other.
 
 - **Everybody in the game** sees the players of Orange and of Blue by name, in join order, as the
   newest full update has them, so a switch with T or a move shows on every page with the full update

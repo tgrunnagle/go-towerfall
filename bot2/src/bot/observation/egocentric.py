@@ -416,9 +416,14 @@ class EgocentricObservationBuilder:
             features: Callable[[Any], list[float]],
         ) -> None:
             """Append the features of the nearest objects, then zeros for the rest."""
-            objects.sort(
-                key=lambda o: math.hypot(*_displacement(own, o, width, height))
-            )
+
+            def order(placed: _Placed) -> tuple[float, float, float]:
+                # Of two as far away the leftmost comes first, then the topmost: the
+                # order of the state follows IDs, which the server makes at random
+                dx, dy = _displacement(own, placed, width, height)
+                return math.hypot(dx, dy), dx, dy
+
+            objects.sort(key=order)
             for i in range(slots):
                 if i < len(objects):
                     values.extend(features(objects[i]))

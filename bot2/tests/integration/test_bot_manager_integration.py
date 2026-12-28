@@ -745,7 +745,7 @@ class TestRuleBasedBotFights:
         """Let two bots walk toward each other once, in a room of their own.
 
         The first bot sees no enemy, so it walks to the centre; the second then
-        spawns 300 px away from it, at either spawn point.
+        spawns 80 or 200 px to a side of it, at one of the spawn points.
         """
         async with GameClient(http_url=server_url, mode=ClientMode.REST) as host:
             room = await self._create_room(host, "BotRate")

@@ -348,6 +348,49 @@ func TestNewGameRoom_MapRotationWithoutRounds_Fails(t *testing.T) {
 	}
 }
 
+func TestLoadRotation_StartMap_ShippedOrNot(t *testing.T) {
+	t.Parallel()
+	shipped, err := game_maps.GetValidMapTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name       string
+		mapType    game_maps.MapType
+		wantName   string
+		inRotation bool
+		wantErr    string
+	}{
+		{name: "shipped", mapType: "meta/default.json", wantName: "Ready player one", inRotation: true},
+		{name: "not shipped", mapType: "testdata/flat.json", wantName: "Flat"},
+		{name: "no such file", mapType: "testdata/missing.json", wantErr: "unknown map testdata/missing.json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rotation, mapTypes, first, err := loadRotation(tt.mapType)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error %v, want one with %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.GetName() != tt.wantName {
+				t.Errorf("starts on %q, want %q", first.GetName(), tt.wantName)
+			}
+			if !slices.Equal(mapTypes, shipped) || len(rotation) != len(shipped) {
+				t.Errorf("rotation of %d maps, %v, want the shipped ones, %v", len(rotation), mapTypes, shipped)
+			}
+			if got := slices.Contains(rotation, first); got != tt.inRotation {
+				t.Errorf("start map in the rotation = %v, want %v", got, tt.inRotation)
+			}
+		})
+	}
+}
+
 func TestCheckOneCanvasSize_MapsDiffer_Fails(t *testing.T) {
 	t.Parallel()
 	small := game_maps.NewBaseMap("small", "meadow", nil, nil, 800, 600, &game_maps.Coords{})

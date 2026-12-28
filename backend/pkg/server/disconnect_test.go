@@ -131,7 +131,7 @@ func TestHandleDisconnect_ReleasesHeldKeys(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			s := NewServer()
-			room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+			room, player, err := NewGameWithPlayer("room", "player", "testdata/flat.json")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -160,7 +160,7 @@ func TestHandleDisconnect_ReleasesHeldKeys(t *testing.T) {
 func TestHandleDisconnect_PlayerOnAnotherConnection_KeepsKeys(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
-	room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+	room, player, err := NewGameWithPlayer("room", "player", "testdata/flat.json")
 	if err != nil {
 		t.Fatal(err)
 	}

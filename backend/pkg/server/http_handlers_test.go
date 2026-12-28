@@ -508,6 +508,8 @@ func TestHandleCreateGame_MapTypeOutsideMapDirectory_Rejected(t *testing.T) {
 		{name: "current directory prefix on a real map", mapType: "./default"},
 		{name: "backslash separators", mapType: `..\meta\default`},
 		{name: "absolute path", mapType: "/etc/passwd"},
+		// This one resolves to the map of the tests, which loads but is not a player's to choose
+		{name: "map of the tests", mapType: "../testdata/flat"},
 		{name: "file name with extension", mapType: "default.json"},
 	}
 
@@ -1206,7 +1208,7 @@ func TestBotActionKeys_Dash_AcceptedOnBothEndpoints(t *testing.T) {
 		t.Run("bot action "+tt.key, func(t *testing.T) {
 			t.Parallel()
 			s := NewServer()
-			room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+			room, player, err := NewGameWithPlayer("room", "player", "testdata/flat.json")
 			if err != nil {
 				t.Fatal(err)
 			}

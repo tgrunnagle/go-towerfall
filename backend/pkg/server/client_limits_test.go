@@ -389,7 +389,7 @@ func TestRateLimit_OpenRooms(t *testing.T) {
 		lt.take()
 
 		lt.server.beforeAddRoom = func() {
-			room, _, err := NewGameWithPlayerAndTrainingConfig("room", "player", "meta/default.json", nil, nil, withCreator(netip.MustParsePrefix(firstClient+"/32")))
+			room, _, err := NewGameWithPlayerAndTrainingConfig("room", "player", "testdata/flat.json", nil, nil, withCreator(netip.MustParsePrefix(firstClient+"/32")))
 			if err != nil {
 				t.Error(err)
 				return
