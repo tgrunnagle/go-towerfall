@@ -1,5 +1,5 @@
 import {
-  addBotWithButton, advancedOptions, applyAdvancedOptions, botsTeamsButton, botsTeamsWindow, closeBotsTeams, createGame, expect, expectInGame, expectOnGround, expectPlayerMoves, expectPlayers,
+  addBotWithButton, advancedOptions, applyAdvancedOptions, botsTeamsButton, botsTeamsWindow, closeBotsTeams, createGame, expect, expectBotsTeamsNamed, expectInGame, expectOnGround, expectPlayerMoves, expectPlayers,
   expectPlaying, expectShown, fillCreateForm, fillJoinForm, heldRoom, inBotsTeams, OPEN_MAP_GROUND_Y, OPEN_MAP_TYPE, openBotsTeams, openCreateForm, openRoomSettings, shoot,
   shownTexts, startedRequest, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
@@ -47,7 +47,8 @@ const heldTeamPlayers = (page) => page.evaluate(() => Object.fromEntries(
 
 // Makes the players of team 1 shoot the living players of team 2 until none is left. A shooter
 // stands far enough from its target, and walks away from it first if nobody does, to the side of it
-// on which the floor is longer
+// on which the floor is longer: the one with the shortest walk, which lets go of the key well before
+// the edge of the floor
 async function killTeam2(pages) {
   const names = Object.keys(pages);
   const watcher = pages[names[0]];
@@ -60,10 +61,11 @@ async function killTeam2(pages) {
     const distance = (name) => Math.abs(held[name].x - held[target].x);
     let shooter = shooters.find(name => distance(name) >= SHOT_DISTANCE_PX);
     if (!shooter) {
-      [shooter] = shooters;
-      const key = held[target].x < 400 ? 'd' : 'a';
+      const direction = held[target].x < 400 ? 1 : -1;
+      const key = direction === 1 ? 'd' : 'a';
+      [shooter] = shooters.sort((a, b) => (held[b].x - held[a].x) * direction);
       await pages[shooter].keyboard.down(key);
-      await expect.poll(async () => ((await heldTeamPlayers(watcher))[shooter].x - held[target].x) * (key === 'd' ? 1 : -1))
+      await expect.poll(async () => ((await heldTeamPlayers(watcher))[shooter].x - held[target].x) * direction, { intervals: [20] })
         .toBeGreaterThan(SHOT_DISTANCE_PX);
       await pages[shooter].keyboard.up(key);
     }
@@ -179,6 +181,9 @@ test('at the end of a match the game master pauses, adds a bot and moves it to t
   await expectTeams(pages, ['Alice'], ['Bob']);
   // Bob sees the teams, and moves nobody
   await inBotsTeams(alice, () => expect(switchButton(alice, 'Bob')).toBeVisible());
+  // The window is named after what it has: only the game master sees the bots while there are none
+  await expectBotsTeamsNamed(alice, 'Bots and teams');
+  await expectBotsTeamsNamed(bob, 'Teams');
   await openBotsTeams(bob);
   await expect(bob.getByRole('button', { name: /^Switch team/ })).toHaveCount(0);
   await closeBotsTeams(bob);

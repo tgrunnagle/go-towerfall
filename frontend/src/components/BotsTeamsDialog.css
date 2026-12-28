@@ -1,28 +1,11 @@
-/* Framed like the window of settings, over the page */
+/* Its frame is in FramedDialog.css */
 .bots-teams-dialog {
-  box-sizing: border-box;
   width: min(32rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 2rem);
-  padding: 0.5rem 1rem;
-  border: calc(8 * var(--art-px)) solid transparent;
-  border-image: url('../assets/panel.png') 8 fill;
-  image-rendering: pixelated;
-  background: none;
-  color: var(--ink);
   text-align: left;
-  /* The window sits in .game-info, whose text has a shadow for the wall (App.css) */
-  text-shadow: none;
-}
-
-.bots-teams-dialog::backdrop {
-  background: rgba(18, 15, 32, 0.75);
 }
 
 .bots-teams-dialog h2 {
-  margin: 0 0 0.75rem;
-  color: #8c2f45;
-  font-family: var(--title-font);
-  font-size: 1.8rem;
+  margin-bottom: 0.75rem;
   text-align: center;
 }
 

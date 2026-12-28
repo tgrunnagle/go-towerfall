@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import BotsPanel, { useBots } from './BotsPanel';
 import TeamsPanel from './TeamsPanel';
+import './FramedDialog.css';
 import './BotsTeamsDialog.css';
 
 // What the button and the window are called, by what the window has
@@ -9,17 +10,20 @@ const titleOf = (hasBots, hasTeams) => {
   return hasTeams ? 'Teams' : 'Bots';
 };
 
-// The window itself, which is open for as long as it is rendered. Close and Escape call onClose
+// The window itself, which is open for as long as it is rendered. Close and Escape call onClose.
+// It takes the focus itself: the browser would give it to the first control, where the keys of the
+// game would change the difficulty, or Enter remove a bot
 const Window = ({ title, onClose, children }) => {
   const dialogRef = useRef(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog.open) dialog.showModal();
+    dialog.focus();
   }, []);
 
   return (
-    <dialog ref={dialogRef} className="bots-teams-dialog" aria-labelledby="bots-teams-dialog-title" onClose={onClose}>
+    <dialog ref={dialogRef} tabIndex={-1} className="framed-dialog bots-teams-dialog" aria-labelledby="bots-teams-dialog-title" onClose={onClose}>
       <h2 id="bots-teams-dialog-title">{title}</h2>
       {children}
       <div className="bots-teams-actions">

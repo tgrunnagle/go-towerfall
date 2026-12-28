@@ -303,6 +303,12 @@ export async function closeBotsTeams(page) {
   await expect(botsTeamsWindow(page)).toHaveCount(0);
 }
 
+// The button and the window it opens have this name
+export async function expectBotsTeamsNamed(page, name) {
+  await expect(botsTeamsButton(page)).toHaveText(name);
+  await inBotsTeams(page, () => expect(page.getByRole('dialog', { name, exact: true })).toBeVisible());
+}
+
 // Runs action with the window open, and closes it again if it was closed before
 export async function inBotsTeams(page, action) {
   const wasOpen = await botsTeamsWindow(page).isVisible();

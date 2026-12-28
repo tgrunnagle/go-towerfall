@@ -1,6 +1,6 @@
 import {
   advancedOptions, openRoomSettings,
-  addBotWithButton, addButton, botsSection, botsTeamsButton, botsTeamsWindow, chooseDifficulty, closeBotsTeams, createGame, dashCooldownOf, difficultyChoice, expect, expectInGame, expectListed,
+  addBotWithButton, addButton, botsSection, botsTeamsButton, botsTeamsWindow, chooseDifficulty, closeBotsTeams, createGame, dashCooldownOf, difficultyChoice, expect, expectBotsTeamsNamed, expectInGame, expectListed,
   expectPlayerMoves, expectPlayers, expectPlaying, expectWalk, heldPlayers, joinAsSpectator, OPEN_MAP_TYPE, openBotsTeams, removeBotWithButton, removeButton,
   startTwoPlayerGame, test,
 } from './game.js';
@@ -126,6 +126,38 @@ test('the game master adds a bot with a button, and it moves, and removes it', a
   await removeBotWithButton(alice, 'Bot 1 (M)');
   await expectListed(alice, []);
   await expectPlayers(alice, ['Alice']);
+});
+
+test('the open window leaves the keys of the game to the game until a control in it is used', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+  await openBotsTeams(alice);
+  await expect(botsTeamsWindow(alice)).toBeFocused();
+  await alice.keyboard.press('m');
+  await expect.poll(() => alice.evaluate(() => window.gameInstance.isMuted())).toBe(true);
+  // A choice with the focus would take H for Hard
+  await alice.keyboard.press('h');
+  await expect(difficultyChoice(alice)).toHaveValue('medium');
+});
+
+test('the window is called Bots, and closes for the other player once the last bot is gone', async ({ newPlayerPage }) => {
+  // Bob's page asks for the list every 10 s, and the test waits for that three times
+  test.setTimeout(60_000);
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE });
+  await expectBotsTeamsNamed(alice, 'Bots');
+  await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bob', 'Bot 1 (M)']);
+  await expect(botsTeamsButton(bob)).toBeVisible({ timeout: LIST_INTERVAL_MS + 2_000 });
+  await expectBotsTeamsNamed(bob, 'Bots');
+  await openBotsTeams(bob);
+
+  await removeBotWithButton(alice, 'Bot 1 (M)');
+  await expect(botsTeamsWindow(bob)).toHaveCount(0, { timeout: LIST_INTERVAL_MS + 2_000 });
+  await expect(botsTeamsButton(bob)).toHaveCount(0);
+  await expectPlayerMoves(bob, 'Bob');
+  // It does not open by itself once there is a bot again
+  await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bob', 'Bot 1 (M)']);
+  await expect(botsTeamsButton(bob)).toBeVisible({ timeout: LIST_INTERVAL_MS + 2_000 });
+  await expect(botsTeamsWindow(bob)).toHaveCount(0);
 });
 
 test('the bots are in a window like that of the settings, one below the other', async ({ newPlayerPage }) => {

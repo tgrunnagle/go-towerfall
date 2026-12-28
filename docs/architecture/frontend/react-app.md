@@ -230,6 +230,8 @@ token from the URL, the teams from `onTeamsChange`, and whether the player is th
 - **Sections:** the bots are left out while their list cannot be had, as in a deployment without the
   Bot Service, and for others than the game master while there is no bot. The teams are there only
   in a match room with teams. With neither there is no button, and an open window closes.
+- **Focus:** the window takes the focus itself as it opens, not its first control, so that the keys
+  of the game change nothing in it.
 - **Closing:** Close and Escape. The button does not keep the focus that the browser gives back to
   it, so Space dashes and does not open the window again.
 
