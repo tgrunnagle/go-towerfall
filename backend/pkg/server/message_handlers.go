@@ -259,8 +259,9 @@ func (s *Server) handleItemVote(conn *Connection, req types.ItemVoteRequest) {
 }
 
 // handleSwitchTeam moves the sender to the other team, at once or at the next round, if it may
-// (see switchTeam), and then sends the room a full update, which carries the new team in the
-// player's state and in the scores, or the one of the next round in the scores. A switch that is refused is dropped without an answer.
+// (see switchTeam), and then sends the room a full update. It carries a new team in the player's
+// state and in the scores, and a team queued for the next round only in the scores. A switch that
+// is refused is dropped without an answer.
 func (s *Server) handleSwitchTeam(conn *Connection) {
 	room, _, exists := s.findRoomAndPlayer(conn, conn.RoomID, conn.PlayerID)
 	if !exists {

@@ -844,6 +844,36 @@ func TestTeams_SwitchTeam_DuringRound(t *testing.T) {
 		m.assertQueuedTeams(nil)
 	})
 
+	t.Run("of several whom a leave would let empty a team, the one that joined last stays", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 2)
+		m.switchTeam("third", true)
+		m.switchTeam("victim", true)
+		m.switchTeam("killer", true)
+		m.room.RemovePlayer("victim")
+		m.assertQueuedTeams(map[string]int{"killer": team2, "third": team2})
+		m.kill("killer", "fourth")
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		m.tick(roundOverTime)
+		m.assertPhase(types.MatchPhaseCountdown, 2)
+		m.assertTeams(map[string]int{"killer": team2, "third": team1, "fourth": team2})
+	})
+
+	t.Run("turning teams off drops it", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 2)
+		m.room.setGameMaster("killer")
+		m.switchTeam("third", true)
+		mustChange(t, m.room, "killer", teamsTo(false))
+		m.assertQueuedTeams(queued)
+		endRound(m)
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		m.tick(roundOverTime)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		m.assertTeams(map[string]int{"killer": 0, "victim": 0, "third": 0, "fourth": 0})
+		m.assertQueuedTeams(nil)
+	})
+
 	t.Run("a switch after the round that would empty a team until the next waits too", func(t *testing.T) {
 		t.Parallel()
 		m := newTeamMatchTest(t, 2)

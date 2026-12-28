@@ -81,7 +81,7 @@ class Game {
     // Whether this person spectates, from the newest full update, or null before the first one
     this.isSpectator = null;
     // The players of a match room with teams, from the scores of the newest full update, as
-    // [{ playerId, name, team }] in join order, or null in a room without teams
+    // [{ playerId, name, team, nextTeam? }] in join order, or null in a room without teams
     this.teams = null;
     // The room's settings from the newest full update, those that wait for the next round and the
     // phase of its match, as { settings, pendingSettings, phase }, each null without one, as in a

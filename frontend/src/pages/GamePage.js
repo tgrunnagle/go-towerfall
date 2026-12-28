@@ -51,7 +51,8 @@ const GamePage = () => {
   const [gameMaster, setGameMaster] = useState(null);
   // Whether this person spectates, from the newest full update, or null before the first one
   const [spectates, setSpectates] = useState(null);
-  // The players of a match room with teams, as [{ playerId, name, team }], or null without teams
+  // The players of a match room with teams, as [{ playerId, name, team, nextTeam? }]
+  // (see teamsOf in public/GameModule.js), or null without teams
   const [teams, setTeams] = useState(null);
   // The room's settings from the newest full update, those that wait for the next round and the
   // phase of its match, each null without one, as in a training room, while nothing waits and in

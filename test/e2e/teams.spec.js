@@ -248,9 +248,13 @@ test('switches with T and by the game master during a round take effect in the n
   await pages.Carol.keyboard.press('t');
   await expectShown([pages.Carol], 'You join Blue next round');
 
-  // The game master moves Bob, who is alive
+  // The game master moves Bob, who is alive, takes the move back, and moves him again
   await openBotsTeams(alice);
   await expect(waits(alice, 'Carol')).toHaveText('Blue next round');
+  await switchButton(alice, 'Bob').click();
+  await expect(waits(alice, 'Bob')).toHaveText('Orange next round');
+  await switchButton(alice, 'Bob').click();
+  await expect(waits(alice, 'Bob')).toHaveCount(0);
   await switchButton(alice, 'Bob').click();
   await expect(waits(alice, 'Bob')).toHaveText('Orange next round');
   await closeBotsTeams(alice);

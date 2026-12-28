@@ -34,7 +34,8 @@ stay. `initGame()` starts loading the sprite sheets (`sprites.load()`).
 - `isSpectator` - Whether this person spectates: the newest full update holds no player of its own.
   Null before the first one
 - `teams` - The players of a match room with teams, from the `scores` of the newest full update, as
-  `[{playerId, name, team}]` in join order, or null in a room without teams
+  `[{playerId, name, team, nextTeam?}]` in join order, or null in a room without teams. `nextTeam`
+  is there only for a player that changes team at the next round
 - `roomState` - The room's `settings` from the newest full update, its `pendingSettings` and the
   `phase` of its match, each null without one (a training room, nothing waiting, free play)
 

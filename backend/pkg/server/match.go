@@ -616,9 +616,9 @@ func (r *GameRoom) fillEmptyTeam() {
 	}
 }
 
-// applyQueuedTeams puts every player with a queued team on it, before a round starts. Players who
-// left since may make that empty a team: then the one that joined last of those who left the team
-// stays on it. The caller must hold simLock.
+// applyQueuedTeams puts every player with a queued team on it, before a round starts. If players
+// have left the room since they queued, the switches may empty a team. Then, of those who switched
+// off it, the one that joined last stays on it. The caller must hold simLock.
 func (r *GameRoom) applyQueuedTeams() {
 	var switched []*game_objects.PlayerGameObject
 	for _, player := range r.playerObjects() {

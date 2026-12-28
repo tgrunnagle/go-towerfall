@@ -306,8 +306,9 @@ so never in a training room, which has none.
 - `onGameMasterChange` - Propagates the game master, as `{id, name, isYou}` or null, to parent
 - `onSpectatorChange` - Propagates whether this person spectates, or null before the first full
   update, to parent through `setIsSpectator`, once for each change
-- `onTeamsChange` - Propagates the teams, as `[{playerId, name, team}]` or null, to parent through
-  `setTeams`, once for each change
+- `onTeamsChange` - Propagates the teams, as `[{playerId, name, team, nextTeam?}]` or null, to parent
+  through `setTeams`, once for each change. `nextTeam` is there only for a player that changes team
+  at the next round
 - `onRoomStateChange` - Propagates the room's settings, the settings that wait for the next round
   and the phase of its match, as `{settings, pendingSettings, phase}`, to parent, once for each
   change

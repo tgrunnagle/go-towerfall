@@ -12,11 +12,11 @@ const otherTeam = (team) => TEAMS.find(other => other !== team);
 // The error to show for a refused request: the server's own, if it gave one
 const errorOf = (err) => err.response?.data?.error || 'The request failed';
 
-// The "Teams" section of the window of bots and teams, in a match room with teams: the players of each team, as
-// the newest full update has them, for everybody in the game, and for the game master a button
-// per player that moves it to the other team. A move during a
-// round waits for the next one, which the panel says at the player, and another move takes it back.
-// The server decides whether a move is allowed and says why not, as for the last player of a team.
+// The "Teams" section of the window of bots and teams, in a match room with teams: the players of
+// each team, as the newest full update has them, for everybody in the game, and for the game master
+// a button per player that moves it to the other team. A move during a round waits for the next
+// one, which the panel says at the player, and another move takes it back. The server decides
+// whether a move is allowed and says why not, as for the last player of a team.
 const TeamsPanel = ({ roomId, playerToken, teams, isGameMaster }) => {
   // The IDs of the players whose move runs
   const [running, setRunning] = useState(() => new Set());
