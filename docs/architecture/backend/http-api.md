@@ -242,7 +242,7 @@ order:
 
 | Case | Status |
 |------|--------|
-| Done, or the player is on that team already, in any phase, which sends no update | 200 |
+| Done, or during `playing` queued for the next round, or the player is on that team already, which sends no update unless it takes back a queued move | 200 |
 | No token | 401, a denied access |
 | An unknown room, after passing the request on to the pod that holds it | 404 |
 | A token of nobody in the room | 403 "Player token is not authorized for this room", a denied access |
@@ -253,8 +253,7 @@ order:
 | A spectator | 400 "A spectator has no team" |
 | A [stepped room](training-step.md#stepped-rooms), with or without teams | 409 "Teams are fixed in a training room" |
 | A room without teams, free play and training rooms that are not stepped included | 409 "This room has no teams" |
-| During `playing` | 409 "Teams change only between rounds" |
-| The last player of its team, in any phase but `waiting` | 409 "A team cannot be left empty" |
+| The last player of its team in the next round, in any phase but `waiting` | 409 "A team cannot be left empty" |
 
 The checks from the player on are one hold of `simLock`, after the game master is checked again in
 it. The denied accesses have the operation `set_team`. An accepted move is activity of the room.

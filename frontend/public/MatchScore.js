@@ -74,11 +74,13 @@ function scoreLines(scores, leader) {
 
 // Draws each player's name and wins down from top, centred at centerX, or each team's names and
 // wins, with a crown to the left of the leader's, then the status and the awards of the match below
-// them. Returns where the box ends
-export function drawMatchScore(canvasCtx, match, centerX, top) {
+// them, and last the team that the current player goes to at the next round, if nextTeam names one.
+// Returns where the box ends
+export function drawMatchScore(canvasCtx, match, centerX, top, nextTeam = null) {
     const lines = scoreLines(match.scores, matchLeader(match));
     lines.push(...statusTexts(match).map(text => ({ text, color: Constants.MATCH_STATUS_COLOR })));
     lines.push(...awardLines(match.awards, match.scores));
+    if (nextTeam) lines.push({ text: `You join ${Constants.TEAM_NAMES[nextTeam]} next round`, color: teamColor(nextTeam) });
 
     const padding = Constants.MATCH_SCORE_PADDING_PX;
     const lineHeight = Constants.MATCH_SCORE_LINE_HEIGHT_PX;

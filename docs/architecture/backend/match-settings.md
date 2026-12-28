@@ -91,32 +91,41 @@ SIEM events, and whoever acts on the mode checks `match` again under `simLock`.
 - `/api/rooms/{id}/reset` follows the mode (see Reset in [matches.md](matches.md)).
 
 **Teams:** a match room with teams (created with `teams`, or switched to them by the game master)
-plays two teams against each other. A player who joins is put on a team, and may then switch teams
-outside the rounds, and the [game master](#game-master) may move any player, by the same rules. A
+plays two teams against each other. A player who joins is put on a team, and may then switch teams,
+during a round for the next one, and the [game master](#game-master) may move any player, by the same rules. A
 [stepped room](training-step.md#stepped-rooms) created with `teams` has teams too, with no rounds: a
 join may name its team, and nobody switches (see Teams in a stepped room there).
 - **Joining**: a player who joins goes to the smaller team, and to team 1 if both have as many
   players, also during a match, in which it waits for the next round as anybody does
-  (`smallerTeam()`, in `newPlayerObject`). A spectator has no team: a player who becomes one leaves
+  (`smallerTeam()`, in `newPlayerObject`). The sizes are those of the next round, with the queued
+  switches done. A spectator has no team: a player who becomes one leaves
   its team, and a spectator who becomes a player goes to the smaller one (see [Role
   switch](rooms.md#role-switch)).
 - **Switching**: a player sends `SwitchTeam` (see [WebSocket
-  Protocol](websocket.md#websocket-protocol)) to move to the other team (`switchTeam()`). It may do
-  so only outside the rounds: while `waiting`, in a `countdown`, in `round_over`, in `match_over`
-  and while `paused`, and never while `playing`, also when it is dead. The choice is free, so a team
-  may have more players than the other, as three against one. Only the last player of a team cannot
-  switch once a match is on, since a match needs both teams; while `waiting` anybody can. A
+  Protocol](websocket.md#websocket-protocol)) to move to the other team (`switchTeam()`).
+  Outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`, `paused`) it does so at
+  once. While `playing`, dead or alive, the switch is queued (`QueueTeam()`): the player stays on its
+  team, also in `round_over` or `match_over`, so the round is played, scored and replayed as it
+  began, and changes team as the next round starts, before the comeback shields
+  (`applyQueuedTeams()`). Until then `scores` has the new team as `nextTeam`, and another switch
+  takes it back. A queued switch goes when its player leaves or spectates, and when the game master
+  changes the teams. The choice is free, so a team
+  may have more players than the other, as three against one. Only the last player of a team in the next
+  round, with the queued switches done, cannot switch once a match is on, since a match needs both
+  teams; while `waiting` anybody can. If a leave means that the queued switches would empty a team,
+  the one of them who joined last stays on it. A switch in `round_over`, `match_over` or `paused`
+  that would leave a team empty until the queued ones are done is queued too. A
   spectator cannot switch, nor can a player in a room without teams. A switch that is refused is
   dropped without an answer; one that is done sends a full update, with the new team in the player's
-  state and in `scores`. A switch in a countdown keeps the [comeback shields](matches.md#matches)
+  state and in `scores`, or only `nextTeam` for a queued one. A switch in a countdown keeps the [comeback shields](matches.md#matches)
   that round started with: they go by the wins of the team the player had then.
 - **Moving**: the game master puts any player of the room, itself, a person or a bot, on team 1 or 2
   with `PUT /api/rooms/{id}/players/{pid}/team` (see [HTTP API](http-api.md#http-api),
-  `movePlayerTeam()`). A move obeys every rule of a switch: the phases, the last player of a team,
+  `movePlayerTeam()`). A move obeys every rule of a switch: the queue during a round, the last player of a team,
   spectators and rooms without teams, the full update and the comeback shields. One function,
   `setTeamLocked()`, holds these rules for both, so they cannot disagree. A move to the team the
-  player is on changes nothing and sends no update, also for the last player of that team and during
-  `playing`. The check of the game master, of the player and the move are one hold of `simLock`,
+  player is on changes nothing and sends no update, also for the last player of that team, unless it
+  takes back a queued switch. The check of the game master, of the player and the move are one hold of `simLock`,
   with `LockObject` taken inside it for the role and the player, so a role lost or a player gone
   meanwhile moves nobody. A move is no lock: a person may switch back with `SwitchTeam`. Rule-based
   bots read their team from each state, so they follow a move.

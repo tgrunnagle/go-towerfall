@@ -218,9 +218,9 @@ func extractTeamPathParams(path string) (roomID, playerID string, ok bool) {
 // puts a player, bot or person, on team 1 or 2 of a match room with teams, by the rules of a
 // player's own switch (see setTeamLocked). After the checks of every request of the game master
 // and of the body, the room checks the game master again, then the player (404 when it is not in
-// the room, 400 for a spectator), the teams (409 without them), and the phase and the team left
-// behind (409). A move to the team the player is on answers 200 and sends nothing; a move sends
-// a full update.
+// the room, 400 for a spectator), the teams (409 without them), and the team left behind (409). A
+// move during a round waits for the next one. A move to the team the player is on answers 200 and
+// sends nothing, unless it drops a queued one; a move sends a full update.
 func (s *Server) HandleSetPlayerTeam(w http.ResponseWriter, r *http.Request) {
 	roomID, playerID, pathOK := extractTeamPathParams(r.URL.Path)
 	room, master, ok := s.gameMasterRequestFor(w, r, http.MethodPut, roomID, pathOK, "/api/rooms/{roomId}/players/{playerId}"+teamPathSuffix, deniedSetTeam)

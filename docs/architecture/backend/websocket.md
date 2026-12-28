@@ -44,7 +44,7 @@ The server sends no pings.
 | `Key` | `handleKeyStatus` | Movement input, as `{key, isDown}`: `W`, `A`, `S`, `D` or `SPACE`, in any case |
 | `ClientState` | `handleClientState` | Aim direction in radians, as `{dir}` (the Bot Action API calls it `direction`) |
 | `Click` | `handlePlayerClick` | Mouse input for shooting and catching, as `{x, y, isDown, button}`, `button` 0 for left and 2 for right |
-| `SwitchTeam` | `handleSwitchTeam` | Move the sender to the other team of a match room with teams, with an empty payload, outside the rounds, the pause included (see Teams in [match-settings.md](match-settings.md)) |
+| `SwitchTeam` | `handleSwitchTeam` | Move the sender to the other team of a match room with teams, with an empty payload, at once or, during a round, at the start of the next one; another one takes it back (see Teams in [match-settings.md](match-settings.md)) |
 | `ItemVote` | `handleItemVote` | A dead player's vote on the kind of the next item, as `{"kind": "bomb"}` (see [GameRoom](rooms.md#gameroom), Item vote) |
 | `SetSpectator` | `handleSetSpectator` | Make the sender a spectator or a player, as `{"isSpectator": true}` or `false`, on the same connection. Without a boolean `isSpectator`, for a role the sender has already, from a bot player and in a training or stepped room it changes nothing and gets no answer (see [Role switch](rooms.md#role-switch)) |
 | `ExitGame` | `handleExitGame` | Leave room, with the payload `{}` |
@@ -161,7 +161,8 @@ always sends an update, also in a tick that changed no object, as when everybody
 full one, and carries the events of its tick.
 
 **Teams:** in a match room with teams each entry of `scores` also has `team`, 1 or 2, and its `wins`
-are those of the team. When a team wins a round or the match, `match` has `winnerTeam`, the team,
+are those of the team. For a player whose switch waits for the next round it also has `nextTeam`, the
+team it goes to. When a team wins a round or the match, `match` has `winnerTeam`, the team,
 and `winnerId` and `winnerName` are empty. In a round or match that is over, all three are empty
 only in a draw. A player's state has `team` too (see [Player](game-objects.md#player)). A room
 without teams sends none of these fields.

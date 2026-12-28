@@ -16,10 +16,35 @@ func (p *PlayerGameObject) Team() int {
 }
 
 // SetTeam puts the player in team. The team goes into the player's state, and so also into what
-// the others get of it while it is cloaked.
+// the others get of it while it is cloaked. It drops a queued team.
 func (p *PlayerGameObject) SetTeam(team int) {
+	p.nextTeam = NoTeam
 	p.team.Store(int64(team))
 	p.SetState(constants.StateTeam, team)
+}
+
+// QueueTeam makes the player go to team at the start of the next round, and stay on its own team
+// until then. Its own team drops a queued one. The caller must hold the room's simulation lock.
+func (p *PlayerGameObject) QueueTeam(team int) {
+	if team == p.Team() {
+		team = NoTeam
+	}
+	p.nextTeam = team
+}
+
+// QueuedTeam returns the team that QueueTeam has the player go to, or NoTeam if it stays. The
+// caller must hold the room's simulation lock.
+func (p *PlayerGameObject) QueuedTeam() int {
+	return p.nextTeam
+}
+
+// NextRoundTeam returns the team the player is on in the next round: the queued one, or else its
+// own. The caller must hold the room's simulation lock.
+func (p *PlayerGameObject) NextRoundTeam() int {
+	if p.nextTeam != NoTeam {
+		return p.nextTeam
+	}
+	return p.Team()
 }
 
 // CanHarm reports whether attacker can harm victim: it can, unless the two are teammates. A

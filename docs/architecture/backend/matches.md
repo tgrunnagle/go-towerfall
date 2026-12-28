@@ -103,7 +103,7 @@ off changes what it does, not the layout.
 | Item | Location |
 |------|----------|
 | `match` struct, `advanceMatch()`, times | [match.go](../../../backend/pkg/server/match.go) |
-| `smallerTeam()` (the team of a join), `setTeamLocked()` (the rules of a change of team), `switchTeam()` (a player switches), `movePlayerTeam()` (the game master moves a player), `fillEmptyTeam()` (the start of a match), `splitTeams()` (the random split when teams are turned on), `clearTeams()`, `winTeamRound()`, `winTeamMatch()` | [match.go](../../../backend/pkg/server/match.go) |
+| `smallerTeam()` (the team of a join), `setTeamLocked()` (the rules of a change of team), `switchTeam()` (a player switches), `movePlayerTeam()` (the game master moves a player), `applyQueuedTeams()` (the switches made during a round, at the start of the next), `fillEmptyTeam()` (the start of a match), `splitTeams()` (the random split when teams are turned on), `clearTeams()`, `winTeamRound()`, `winTeamMatch()` | [match.go](../../../backend/pkg/server/match.go) |
 | `changeTeams()` (a change of `teams` in a match room), `applySettings()`, `applyPendingSettings()` | [settings.go](../../../backend/pkg/server/settings.go) |
 | `lavaRoseAt()` (when the lava of a round or of a stepped room's episode begins to rise), `lavaInfo()` (when and where it rises), `resolveLava()` (where it is now) | [match.go](../../../backend/pkg/server/match.go) |
 | `ResolveLava()` (whom it kills) | [lava.go](../../../backend/pkg/server/game_objects/lava.go) |

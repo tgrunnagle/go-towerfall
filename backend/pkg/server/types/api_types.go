@@ -280,6 +280,9 @@ type MatchScore struct {
 	Name     string `json:"name"`
 	// Team is the player's team, 1 or 2, in a room with teams, and left out in other rooms
 	Team int `json:"team,omitempty"`
+	// NextTeam is the team the player goes to at the start of the next round, and left out when it
+	// stays on its team
+	NextTeam int `json:"nextTeam,omitempty"`
 	// Wins are those of the player, or in a room with teams those of its team
 	Wins int `json:"wins"`
 }

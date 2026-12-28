@@ -159,17 +159,17 @@ func TestMovePlayerTeam_Phases(t *testing.T) {
 	before := map[string]int{"killer": team1, "victim": team2, "third": team1, "robot": team2}
 	moved := map[string]int{"killer": team1, "victim": team2, "third": team2, "robot": team1}
 	tests := []struct {
-		phase  types.MatchPhase
-		status int
-		err    string
-		want   map[string]int
+		phase types.MatchPhase
+		want  map[string]int
+		// queued are the moves that wait for the next round
+		queued map[string]int
 	}{
-		{phase: types.MatchPhaseWaiting, status: http.StatusOK, want: moved},
-		{phase: types.MatchPhaseCountdown, status: http.StatusOK, want: moved},
-		{phase: types.MatchPhasePlaying, status: http.StatusConflict, err: string(errTeamsDuringRound), want: before},
-		{phase: types.MatchPhaseRoundOver, status: http.StatusOK, want: moved},
-		{phase: types.MatchPhaseMatchOver, status: http.StatusOK, want: moved},
-		{phase: types.MatchPhasePaused, status: http.StatusOK, want: moved},
+		{phase: types.MatchPhaseWaiting, want: moved},
+		{phase: types.MatchPhaseCountdown, want: moved},
+		{phase: types.MatchPhasePlaying, want: before, queued: map[string]int{"third": team2, "robot": team1}},
+		{phase: types.MatchPhaseRoundOver, want: moved},
+		{phase: types.MatchPhaseMatchOver, want: moved},
+		{phase: types.MatchPhasePaused, want: moved},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.phase), func(t *testing.T) {
@@ -180,17 +180,14 @@ func TestMovePlayerTeam_Phases(t *testing.T) {
 				id   string
 				team int
 			}{{"third", team2}, {"robot", team1}} {
-				if status, message := putTeam(t, s, m.room.ID, move.id, "killer-token", move.team); status != tt.status || message != tt.err {
-					t.Errorf("moving %s: status %d with error %q, want %d with %q", move.id, status, message, tt.status, tt.err)
+				if status, message := putTeam(t, s, m.room.ID, move.id, "killer-token", move.team); status != http.StatusOK {
+					t.Errorf("moving %s: status %d with error %q, want 200", move.id, status, message)
 				}
 			}
 			m.assertTeams(tt.want)
-			wantUpdates := 0
-			if tt.status == http.StatusOK {
-				wantUpdates = 2
-			}
-			if got := len(s.gameStateUpdateQueue); got != wantUpdates {
-				t.Errorf("%d updates queued, want %d", got, wantUpdates)
+			m.assertQueuedTeams(tt.queued)
+			if got := len(s.gameStateUpdateQueue); got != 2 {
+				t.Errorf("%d updates queued, want 2", got)
 			}
 			assertFullUpdateTeams(t, m.room, tt.want)
 			m.assertPhase(tt.phase, m.room.match.round)
@@ -212,6 +209,10 @@ func TestMovePlayerTeam_LastOfTeam(t *testing.T) {
 	}{
 		{
 			name: "the last of a team in the countdown", phase: types.MatchPhaseCountdown, player: "victim", team: team1,
+			status: http.StatusConflict, err: string(errTeamLeftEmpty), want: map[string]int{"killer": team1, "victim": team2},
+		},
+		{
+			name: "the last of a team while a round is played", phase: types.MatchPhasePlaying, player: "victim", team: team1,
 			status: http.StatusConflict, err: string(errTeamLeftEmpty), want: map[string]int{"killer": team1, "victim": team2},
 		},
 		{

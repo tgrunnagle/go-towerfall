@@ -31,11 +31,12 @@ const RECONNECT_DELAY_MS = 2000;
 // The room state of no room: no settings, none that wait, no match
 const NO_ROOM_STATE = Object.freeze({ settings: null, pendingSettings: null, phase: null });
 
-// The players of a match with teams, as [{ playerId, name, team }] in join order, or null in a
-// room without teams: free play, and a match whose scores have no team
+// The players of a match with teams, as [{ playerId, name, team, nextTeam }] in join order,
+// where nextTeam is the other team for one that goes there at the next round, or null in a room
+// without teams: free play, and a match whose scores have no team
 const teamsOf = (match) => {
   const scores = (match?.scores ?? []).filter(({ team }) => team);
-  return scores.length > 0 ? scores.map(({ playerId, name, team }) => ({ playerId, name, team })) : null;
+  return scores.length > 0 ? scores.map(({ playerId, name, team, nextTeam }) => ({ playerId, name, team, ...(nextTeam && { nextTeam }) })) : null;
 };
 
 // What can hold a key down. The server holds one state per key, whichever device it is from
@@ -80,7 +81,7 @@ class Game {
     // Whether this person spectates, from the newest full update, or null before the first one
     this.isSpectator = null;
     // The players of a match room with teams, from the scores of the newest full update, as
-    // [{ playerId, name, team }] in join order, or null in a room without teams
+    // [{ playerId, name, team, nextTeam? }] in join order, or null in a room without teams
     this.teams = null;
     // The room's settings from the newest full update, those that wait for the next round and the
     // phase of its match, as { settings, pendingSettings, phase }, each null without one, as in a
@@ -592,7 +593,8 @@ class Game {
     if (action && this.options.onPauseKey) this.options.onPauseKey(action);
   }
 
-  // Switches the current player to the other team, if it may now: with T or the controller's View
+  // Switches the current player to the other team, if it may, at once or during a round at the
+  // next one: with T or the controller's View
   switchTeam() {
     if (this.gameStateManager.canSwitchTeam()) this.sendMessage('SwitchTeam', {});
   }
