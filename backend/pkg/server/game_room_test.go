@@ -217,7 +217,7 @@ func TestNewGameRoomWithTickConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", tt.config)
+			room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", tt.config)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("NewGameRoomWithTickConfig() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -235,7 +235,7 @@ func TestNewGameRoomWithTickConfig(t *testing.T) {
 }
 
 func TestTickLoopStartsAndStops(t *testing.T) {
-	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", &TickConfig{
+	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", &TickConfig{
 		TickInterval: 5 * time.Millisecond, // Fast interval for quick testing
 	})
 	if err != nil {
@@ -271,7 +271,7 @@ func TestTickLoopStartsAndStops(t *testing.T) {
 }
 
 func TestTickLoopCallsCallback(t *testing.T) {
-	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", &TickConfig{
+	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", &TickConfig{
 		TickInterval: 5 * time.Millisecond,
 	})
 	if err != nil {
@@ -302,7 +302,7 @@ func TestTickLoopCallsCallback(t *testing.T) {
 }
 
 func TestStopTickLoopIsIdempotent(t *testing.T) {
-	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil)
+	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestStopTickLoopIsIdempotent(t *testing.T) {
 }
 
 func TestStopTickLoopWithoutStart(t *testing.T) {
-	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil)
+	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -326,7 +326,7 @@ func TestStopTickLoopWithoutStart(t *testing.T) {
 }
 
 func TestStartTickLoopIgnoresDoubleStart(t *testing.T) {
-	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", &TickConfig{
+	room, err := NewGameRoomWithTickConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", &TickConfig{
 		TickInterval: 5 * time.Millisecond,
 	})
 	if err != nil {
@@ -422,7 +422,7 @@ func TestNewGameRoomWithTrainingConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, tt.trainingOptions)
+			room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, tt.trainingOptions)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("NewGameRoomWithTrainingConfig() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -443,7 +443,7 @@ func TestNewGameRoomWithTrainingConfig(t *testing.T) {
 }
 
 func TestTrainingModeKillTracking(t *testing.T) {
-	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{
+	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:  true,
 		MaxKills: 5,
 	})
@@ -483,7 +483,7 @@ func TestTrainingModeKillTracking(t *testing.T) {
 }
 
 func TestTrainingModeDurationTracking(t *testing.T) {
-	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{
+	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:            true,
 		MaxGameDurationSec: 1, // 1 second for quick test
 	})
@@ -542,7 +542,7 @@ func TestTrainingModeRespawnTime(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, tt.trainingOptions)
+			room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, tt.trainingOptions)
 			if err != nil {
 				t.Fatalf("Failed to create room: %v", err)
 			}
@@ -554,7 +554,7 @@ func TestTrainingModeRespawnTime(t *testing.T) {
 }
 
 func TestIsTrainingModeWithNoOptions(t *testing.T) {
-	room, err := NewGameRoom("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json")
+	room, err := NewGameRoom("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json")
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -569,7 +569,7 @@ func TestIsTrainingModeWithNoOptions(t *testing.T) {
 }
 
 func TestNewGameWithPlayerAndTrainingConfig(t *testing.T) {
-	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, &TrainingOptions{
+	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:             true,
 		TickMultiplier:      5.0,
 		DisableRespawnTimer: true,
@@ -605,7 +605,7 @@ func TestNewGameWithPlayerAndTrainingConfig(t *testing.T) {
 
 func TestGameRoomReset(t *testing.T) {
 	// Create a room with training mode enabled
-	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, &TrainingOptions{
+	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:  true,
 		MaxKills: 10,
 	})
@@ -675,7 +675,7 @@ func TestGameRoomReset(t *testing.T) {
 
 func TestGameRoomResetClearsNonPlayerObjects(t *testing.T) {
 	// Create a room with a player
-	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, &TrainingOptions{
+	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled: true,
 	})
 	if err != nil {
@@ -710,7 +710,7 @@ func TestGameRoomResetClearsNonPlayerObjects(t *testing.T) {
 }
 
 func TestGameRoomResetResetsTrainingStartTime(t *testing.T) {
-	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, &TrainingOptions{
+	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled: true,
 	})
 	if err != nil {
@@ -738,7 +738,7 @@ func TestGameRoomResetResetsTrainingStartTime(t *testing.T) {
 
 func TestGameRoomResetWithSpectator(t *testing.T) {
 	// Create a room with a player
-	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, &TrainingOptions{
+	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled: true,
 	})
 	if err != nil {
@@ -780,7 +780,7 @@ func TestGameRoomResetWithSpectator(t *testing.T) {
 // Player Stats tests
 
 func TestPlayerStatsInitialization(t *testing.T) {
-	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, nil)
+	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -800,7 +800,7 @@ func TestPlayerStatsInitialization(t *testing.T) {
 }
 
 func TestPlayerStatsNotInitializedForSpectators(t *testing.T) {
-	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, nil)
+	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -819,7 +819,7 @@ func TestPlayerStatsNotInitializedForSpectators(t *testing.T) {
 }
 
 func TestRecordKill(t *testing.T) {
-	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, nil)
+	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -843,7 +843,7 @@ func TestRecordKill(t *testing.T) {
 }
 
 func TestRecordDeath(t *testing.T) {
-	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, nil)
+	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -866,7 +866,7 @@ func TestRecordDeath(t *testing.T) {
 }
 
 func TestRecordKillAndDeathForMultiplePlayers(t *testing.T) {
-	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "meta/default.json", nil, nil)
+	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -911,7 +911,7 @@ func TestRecordKillAndDeathForMultiplePlayers(t *testing.T) {
 }
 
 func TestGetAllPlayerStats(t *testing.T) {
-	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "meta/default.json", nil, nil)
+	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -955,7 +955,7 @@ func TestGetAllPlayerStats(t *testing.T) {
 }
 
 func TestGetAllPlayerStatsReturnsCopy(t *testing.T) {
-	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, nil)
+	room, player, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -972,7 +972,7 @@ func TestGetAllPlayerStatsReturnsCopy(t *testing.T) {
 }
 
 func TestPlayerStatsResetOnGameReset(t *testing.T) {
-	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "meta/default.json", nil, &TrainingOptions{
+	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled: true,
 	})
 	if err != nil {
@@ -1019,7 +1019,7 @@ func TestPlayerStatsResetOnGameReset(t *testing.T) {
 }
 
 func TestRecordKillForNonexistentPlayer(t *testing.T) {
-	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, nil)
+	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -1035,7 +1035,7 @@ func TestRecordKillForNonexistentPlayer(t *testing.T) {
 }
 
 func TestRecordDeathForNonexistentPlayer(t *testing.T) {
-	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, nil)
+	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -1054,7 +1054,7 @@ func TestRecordDeathForNonexistentPlayer(t *testing.T) {
 
 func TestSpectatorThrottler_NoThrottlingForNormalRoom(t *testing.T) {
 	// Create a room without training mode
-	room, err := NewGameRoom("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json")
+	room, err := NewGameRoom("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json")
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -1069,7 +1069,7 @@ func TestSpectatorThrottler_NoThrottlingForNormalRoom(t *testing.T) {
 
 func TestSpectatorThrottler_NoThrottlingFor1xSpeed(t *testing.T) {
 	// Create a training room with 1x speed (no acceleration)
-	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{
+	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:        true,
 		TickMultiplier: 1.0,
 	})
@@ -1087,7 +1087,7 @@ func TestSpectatorThrottler_NoThrottlingFor1xSpeed(t *testing.T) {
 
 func TestSpectatorThrottler_ThrottlesAcceleratedTraining(t *testing.T) {
 	// Create a training room with 10x speed
-	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{
+	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:        true,
 		TickMultiplier: 10.0,
 	})
@@ -1115,7 +1115,7 @@ func TestSpectatorThrottler_ThrottlesAcceleratedTraining(t *testing.T) {
 
 func TestSpectatorThrottler_AllowsUpdateAfterMinInterval(t *testing.T) {
 	// Create a training room with 10x speed
-	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{
+	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:        true,
 		TickMultiplier: 10.0,
 	})
@@ -1139,7 +1139,7 @@ func TestSpectatorThrottler_AllowsUpdateAfterMinInterval(t *testing.T) {
 
 func TestSpectatorCountAndPlayerCount(t *testing.T) {
 	// Create a room with a player
-	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "meta/default.json", nil, &TrainingOptions{
+	room, player1, err := NewGameWithPlayerAndTrainingConfig("test-room", "player1", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled: true,
 	})
 	if err != nil {
@@ -1223,7 +1223,7 @@ const (
 // newEmptyRoom builds a room with no players.
 func newEmptyRoom(t *testing.T) *GameRoom {
 	t.Helper()
-	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, nil)
+	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -1298,7 +1298,7 @@ func TestAddPlayer_ConcurrentJoinsWithSameID_AddsExactlyOne(t *testing.T) {
 
 func TestTrainingEpisodeCounter(t *testing.T) {
 	// Create a training room
-	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, &TrainingOptions{
+	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled: true,
 	})
 	if err != nil {
@@ -1324,7 +1324,7 @@ func TestTrainingEpisodeCounter(t *testing.T) {
 }
 
 func TestGetRoomDuration(t *testing.T) {
-	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "meta/default.json", nil, &TrainingOptions{
+	room, _, err := NewGameWithPlayerAndTrainingConfig("test-room", "test-player", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled: true,
 	})
 	if err != nil {

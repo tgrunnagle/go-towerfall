@@ -37,7 +37,7 @@ func newQuietServer() *Server {
 func newRoomWithID(t *testing.T, id string, opts ...RoomOption) (*GameRoom, *simclock.ManualClock) {
 	t.Helper()
 	clock := simclock.NewManualClock()
-	room, err := NewGameRoomWithTrainingConfig(id, "room", "PASSWORD", "ABCD", "meta/default.json", nil, nil, append([]RoomOption{WithClock(clock)}, opts...)...)
+	room, err := NewGameRoomWithTrainingConfig(id, "room", "PASSWORD", "ABCD", "testdata/flat.json", nil, nil, append([]RoomOption{WithClock(clock)}, opts...)...)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -573,7 +573,7 @@ func TestPeers_MovePlayerTeam(t *testing.T) {
 	t.Parallel()
 	pods := startPeers(t, 2)
 	owner, other := pods[0], pods[1]
-	room, player, err := NewGameWithPlayerAndTrainingConfig("room", "player", "meta/default.json", nil, nil, WithRounds(3), WithTeams())
+	room, player, err := NewGameWithPlayerAndTrainingConfig("room", "player", "testdata/flat.json", nil, nil, WithRounds(3), WithTeams())
 	if err != nil {
 		t.Fatal(err)
 	}

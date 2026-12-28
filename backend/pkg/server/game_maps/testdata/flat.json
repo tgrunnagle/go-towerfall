@@ -1,0 +1,19 @@
+{
+  "map_name": "Flat",
+  "theme": "meadow",
+  "layout_file": "flat_layout.txt",
+  "origin_index": {
+    "x": 0,
+    "y": 0
+  },
+  "spawn_indices": [
+    {"x": 5, "y": 15},
+    {"x": 15, "y": 15},
+    {"x": 25, "y": 15},
+    {"x": 35, "y": 15}
+  ],
+  "view_size": {
+    "x": 40,
+    "y": 30
+  }
+}

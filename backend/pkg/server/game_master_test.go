@@ -63,7 +63,7 @@ func newGameMasterRoom(t *testing.T, players map[string]string) *gameMasterRoom 
 func newGameMasterRoomWith(t *testing.T, training *TrainingOptions, players map[string]string, opts ...RoomOption) *gameMasterRoom {
 	t.Helper()
 	clock := newWallClock()
-	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "CODE", "meta/default.json", nil, training, append(opts, withWallClock(clock.Now))...)
+	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "CODE", "testdata/flat.json", nil, training, append(opts, withWallClock(clock.Now))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestGameMaster_Connections_Server(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
 	clock := newWallClock()
-	room, creator, err := NewGameWithPlayerAndTrainingConfig("room", "creator", "meta/default.json", nil, nil, withWallClock(clock.Now))
+	room, creator, err := NewGameWithPlayerAndTrainingConfig("room", "creator", "testdata/flat.json", nil, nil, withWallClock(clock.Now))
 	if err != nil {
 		t.Fatal(err)
 	}

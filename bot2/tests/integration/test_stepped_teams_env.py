@@ -172,6 +172,8 @@ class TestSteppedTeamsEnv:
             num_envs=16,
             http_url=server_url,
             seed=461,
+            # Its spawn points are far enough apart that a fight outlasts the agent
+            map_type="hourglass",
             max_episode_steps=750,
             termination_config=TerminationConfig.last_team_standing(2, 750),
             opponent=RuleBasedOpponent(),

@@ -309,8 +309,9 @@ func TestHandleTrainingStep_ActionCounts_CountEachActionOnce(t *testing.T) {
 			t.Parallel()
 			s := newSteppedServer(t)
 			pair := newSteppedPair(t, s, nil)
-			placePlayer(pair.room, roomPlayer(t, pair.room, pair.firstID), openX, openY)
-			placePlayer(pair.room, roomPlayer(t, pair.room, pair.secondID), openX-200, groundY)
+			// The first shoots down to the right, and its arrow lands on the floor clear of both
+			placePlayer(pair.room, roomPlayer(t, pair.room, pair.firstID), openX-200, openY)
+			placePlayer(pair.room, roomPlayer(t, pair.room, pair.secondID), openX+200, openY)
 			if tt.prepare != nil {
 				tt.prepare(t, pair)
 			}

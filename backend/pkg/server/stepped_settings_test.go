@@ -335,7 +335,7 @@ func TestGameRoom_IsCreatorToken(t *testing.T) {
 	left := newSteppedPair(t, s, nil)
 	left.room.RemovePlayer(left.firstID)
 	// A room that NewGameWithPlayerAndTrainingConfig did not make has no creator
-	noCreator, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{Enabled: true}, AsStepped())
+	noCreator, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{Enabled: true}, AsStepped())
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}

@@ -458,6 +458,30 @@ func TestCreateMapFromFile_ShippedMaps_SpawnsAreClearAndAboveGround(t *testing.T
 	}
 }
 
+// Two players near two spawn locations of one map would leave the others of a full match to spawn
+// on top of them, so every map has a location for each of four players, none within the distance
+// at which a player at one occupies another.
+func TestCreateMapFromFile_ShippedMaps_FourSpawnsApart(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range shippedMaps {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+			spawns := loadMap(t, filepath.Join("meta", tt.file)).GetRespawnLocations()
+			if len(spawns) < 4 {
+				t.Errorf("got %d spawn locations, want at least 4", len(spawns))
+			}
+			for i, a := range spawns {
+				for _, b := range spawns[i+1:] {
+					if math.Hypot(a.X-b.X, a.Y-b.Y) <= constants.SpawnOccupiedDistancePx {
+						t.Errorf("a player at spawn (%v,%v) occupies the one at (%v,%v)", a.X, a.Y, b.X, b.Y)
+					}
+				}
+			}
+		})
+	}
+}
+
 // A player leaving one edge of the view reappears at the opposite one, and a block on an edge is
 // solid past it up to the wrap line. A block on only one of two opposite edges would stop that
 // wrap and leave a ledge out of sight, and a crumbling platform on an edge, which does not reach

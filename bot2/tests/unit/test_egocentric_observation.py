@@ -1606,6 +1606,21 @@ class TestEgocentricObservation:
         assert layout.item(obs, 0, "rel_x") == pytest.approx(-110 / ROOM)
         assert layout.item(obs, 1, "kind_shield") == 1.0
 
+    def test_equally_near_items_do_not_depend_on_state_order(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """Of two items as far away the left one comes first, whatever the order of
+        the state, which follows the random IDs of the server."""
+        left = make_item("left", 300, 400, "bomb")
+        right = make_item("right", 500, 400, "shield")
+        for items in ([left, right], [right, left]):
+            state = make_state(
+                [make_player("me", 400, 400)], items={item.id: item for item in items}
+            )
+            obs = builder.build(state, "me", 0.0)
+            assert layout.item(obs, 0, "kind_bomb") == 1.0
+            assert layout.item(obs, 1, "kind_shield") == 1.0
+
     def test_hazard_patch(
         self, builder: EgocentricObservationBuilder, layout: Layout
     ) -> None:

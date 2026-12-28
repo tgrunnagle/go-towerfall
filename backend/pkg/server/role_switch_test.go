@@ -358,7 +358,7 @@ func TestSetSpectator_Dropped(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, tt.training, tt.opts...)
+			room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", nil, tt.training, tt.opts...)
 			if err != nil {
 				t.Fatal(err)
 			}

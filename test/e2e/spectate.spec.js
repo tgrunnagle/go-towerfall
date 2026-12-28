@@ -1,6 +1,6 @@
 import {
   addBotWithButton, createGame, dashCooldownOf, expect, expectInGame, expectListed, expectOnGround, expectPlayerMoves, expectPlayers,
-  expectPlaying, expectShown, expectWalk, fillJoinForm, heldPlayers, joinAsSpectator, OPEN_MAP_TYPE, removeButton, shoot,
+  expectPlaying, expectShown, expectWalk, fillJoinForm, heldPlayers, joinAsSpectator, OPEN_MAP_TYPE, removeBotWithButton, shoot,
   shownTexts, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
@@ -50,6 +50,30 @@ test('a player clicks Spectate in free play: both pages lose the player and name
   for (const watcher of [bob, alice]) await expectPlayerMoves(bob, 'Bob', watcher);
 });
 
+test('the Spectate and Play buttons are drawn as pixel art, like the Mute button beside them', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  await createGame(alice, 'Alice', FREE_PLAY);
+  const look = (button) => button.evaluate((element) => {
+    const { borderImageSource, borderImageSlice, borderTopWidth, imageRendering, backgroundColor, fontFamily, fontSize, color, height, filter } =
+      getComputedStyle(element);
+    return { borderImageSource, borderImageSlice, borderTopWidth, imageRendering, backgroundColor, fontFamily, fontSize, color, height, filter };
+  });
+  const muteButton = alice.getByRole('button', { name: 'Mute (M)' });
+  const mute = await look(muteButton);
+  expect(mute).toMatchObject({ borderImageSlice: '5 fill', imageRendering: 'pixelated' });
+  await muteButton.hover();
+  const hoveredMute = await look(muteButton);
+  expect(hoveredMute.filter).not.toBe(mute.filter);
+
+  for (const [button, click] of [[spectateButton(alice), spectate], [playButton(alice), play]]) {
+    await alice.mouse.move(0, 0);
+    expect(await look(button)).toEqual(mute);
+    await button.hover();
+    expect(await look(button)).toEqual(hoveredMute);
+    await click(alice);
+  }
+});
+
 test('a player who clicks Spectate during a round of two leaves the match to the other', async ({ newPlayerPage }) => {
   // AC1.2 of #498
   const { alice, bob } = await startOneRoundMatch(newPlayerPage);
@@ -93,7 +117,7 @@ test('the game master watches a match of bots, stays the game master, and adds a
   await expect.poll(() => heldRound(alice), { timeout: 90_000 }).toBeGreaterThan(round);
 
   await addBotWithButton(alice, 'Bot 3 (M)', ['Bot 1 (M)', 'Bot 2 (M)', 'Bot 3 (M)']);
-  await removeButton(alice, 'Bot 1 (M)').click();
+  await removeBotWithButton(alice, 'Bot 1 (M)');
   await expectListed(alice, ['Bot 2 (M)', 'Bot 3 (M)']);
   await expectPlayers(alice, ['Bot 2 (M)', 'Bot 3 (M)']);
   await expect(alice.getByText('Game master: you')).toBeVisible();

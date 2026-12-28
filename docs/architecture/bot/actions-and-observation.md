@@ -212,7 +212,8 @@ ones after them:
   crumbling platform with `crumbling_platforms` off still stays solid in the occupancy patch while
   it is there, as the server keeps it
 
-Positions relative to the player, distances and the nearest-first order use `wrapped_displacement()`
+Of two objects as far away the leftmost comes first, then the topmost. Positions relative to the
+player, distances and the nearest-first order use `wrapped_displacement()`
 ([geometry.py](../../../bot2/src/bot/geometry.py)), as the rule-based bot does: on each axis the
 shorter of the way across the room and the way around its edge. The map patches do not wrap.
 

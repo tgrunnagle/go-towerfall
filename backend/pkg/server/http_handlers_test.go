@@ -1206,7 +1206,7 @@ func TestBotActionKeys_Dash_AcceptedOnBothEndpoints(t *testing.T) {
 		t.Run("bot action "+tt.key, func(t *testing.T) {
 			t.Parallel()
 			s := NewServer()
-			room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+			room, player, err := NewGameWithPlayer("room", "player", "testdata/flat.json")
 			if err != nil {
 				t.Fatal(err)
 			}

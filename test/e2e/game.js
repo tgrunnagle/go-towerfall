@@ -3,8 +3,10 @@ import { test as base, expect } from '@playwright/test';
 // Its spawn points all have open ground towards the middle of the map
 const DEFAULT_MAP_TYPE = 'tower_1';
 
-// Flat ground with nothing on it, and a spawn point at each end
+// One floor in the middle with nothing on it, from x=160 to 640, and four spawn points in a row above it
 export const OPEN_MAP_TYPE = 'default';
+// Where the centre of a player that stands on that floor is
+export const OPEN_MAP_GROUND_Y = 280;
 
 // The server's arrow at full charge, in game pixels and seconds
 const ARROW_SPEED = 800;
@@ -216,12 +218,11 @@ export async function expectPlayerMoves(page, name, watcher = page) {
 export const expectPlaying = (page) =>
   expect.poll(() => page.evaluate(() => window.gameInstance.gameStateManager.match?.phase)).toBe('playing');
 
-// The players of the open map spawn in the air, and both stand alive on the ground. Alive too: in
-// free play a player who joins can spawn above one standing under the same spawn location and
-// land on its head, and a dead player lies on the ground but cannot shoot. It respawns 5 s later.
+// The players of the open map spawn in the air, and both stand alive on the ground. Alive too:
+// a dead player lies on the ground but cannot shoot.
 export async function expectOnGround(page) {
   await expect.poll(async () => (await heldPlayers(page)).map(({ y, dead }) => ({ y: Math.round(y), dead })))
-    .toEqual([{ y: 540, dead: false }, { y: 540, dead: false }]);
+    .toEqual([{ y: OPEN_MAP_GROUND_Y, dead: false }, { y: OPEN_MAP_GROUND_Y, dead: false }]);
 }
 
 // Where shooter stands, and the angle at which its arrow at full charge hits target:
@@ -285,26 +286,59 @@ export async function joinAsSpectator(newPlayerPage, name, room) {
   return page;
 }
 
-// The "Bots" section of the game page
+// The button that opens the window of bots and teams, and that window. Both are named after what
+// the window has: "Bots", "Teams" or "Bots and teams". The page behind an open window is inert, so
+// the button is looked for in the hidden elements too
+const BOTS_TEAMS = /^(Bots|Teams|Bots and teams)$/;
+export const botsTeamsButton = (page) => page.getByRole('button', { name: BOTS_TEAMS, includeHidden: true });
+export const botsTeamsWindow = (page) => page.getByRole('dialog', { name: BOTS_TEAMS });
+
+export async function openBotsTeams(page) {
+  await botsTeamsButton(page).click();
+  await expect(botsTeamsWindow(page)).toBeVisible();
+}
+
+export async function closeBotsTeams(page) {
+  await botsTeamsWindow(page).getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(botsTeamsWindow(page)).toHaveCount(0);
+}
+
+// Runs action with the window open, and closes it again if it was closed before
+export async function inBotsTeams(page, action) {
+  const wasOpen = await botsTeamsWindow(page).isVisible();
+  if (!wasOpen) await openBotsTeams(page);
+  await action();
+  if (!wasOpen) await closeBotsTeams(page);
+}
+
+// The "Bots" section of the window of bots and teams
 export const botsSection = (page) => page.getByRole('region', { name: 'Bots' });
 export const addButton = (page) => page.getByRole('button', { name: 'Add bot' });
 export const difficultyChoice = (page) => page.getByRole('combobox', { name: 'Difficulty' });
 export const removeButton = (page, name) => page.getByRole('button', { name: `Remove ${name}` });
 
-// The names the "Bots" section lists
+// The names the "Bots" section lists, in the open window
 export const listedBots = (page) => botsSection(page).getByRole('listitem').locator('strong');
 
 export async function expectListed(page, names, options) {
-  await expect(listedBots(page)).toHaveText(names, options);
+  await inBotsTeams(page, () => expect(listedBots(page)).toHaveText(names, options));
 }
 
-// Clicks "Add bot" and waits until the bot is listed and in the game. name has the mark of the chosen
+// Clicks "Add bot" in the window of bots and teams and waits until the bot is listed and in the game. name has the mark of the chosen
 // difficulty, which is (M) until another is picked
 export async function addBotWithButton(page, name, players) {
-  await addButton(page).click();
-  await expect(listedBots(page).filter({ hasText: name })).toHaveCount(1);
+  await inBotsTeams(page, async () => {
+    await addButton(page).click();
+    await expect(listedBots(page).filter({ hasText: name })).toHaveCount(1);
+  });
   await expectPlayers(page, players);
 }
+
+// Clicks "Remove" of the bot named name
+export const removeBotWithButton = (page, name) => inBotsTeams(page, () => removeButton(page, name).click());
+
+// Picks the difficulty of the next bot
+export const chooseDifficulty = (page, label) => inBotsTeams(page, () => difficultyChoice(page).selectOption(label));
 
 // Waits until each player has walked, as the game client of the page holds it. Bots that fight each
 // other die, stand and start a new round often, so where they are at two moments says little: this

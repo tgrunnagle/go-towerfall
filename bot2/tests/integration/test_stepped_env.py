@@ -62,15 +62,12 @@ class AimedShooter:
     accepts (`sht` true in the observed state, from its `shts`), releases, and
     repeats, through the same control mapping the agent uses. The server drops
     a press during the shot cooldown that each shot starts, and the mapping
-    presses again, so every shot it fires is held the full time. It starts
-    once the agent has been stopped by the floor's left face, which saves its
-    few arrows for the kills that follow a wall stop.
+    presses again, so every shot it fires is held the full time.
     """
 
     def __init__(self, hold_steps: int = 10) -> None:
         self.hold_steps = hold_steps
         self.hold_ms = hold_steps * DEFAULT_TICKS_PER_STEP * TICK_MS
-        self._started = False
         self._previous: dict[int, Controls] = {}
 
     def __call__(
@@ -85,8 +82,6 @@ class AimedShooter:
         ):
             me = state.players[player_id]
             target = next(p for pid, p in state.players.items() if pid != player_id)
-            if target.dx == 0 and _at_floor_left_face(target):
-                self._started = True
             angle = math.atan2(target.y - me.y, target.x - me.x) % (2 * math.pi)
             aim = round(angle / RADIANS_PER_AIM_BUCKET) % NUM_AIM_BUCKETS
             held_ms = (
@@ -94,7 +89,7 @@ class AimedShooter:
                 if me.shooting and me.shooting_start_time is not None
                 else 0
             )
-            shoot = self._started and held_ms < self.hold_ms
+            shoot = held_ms < self.hold_ms
             wanted = Controls(shoot=Shoot.HOLD if shoot else Shoot.RELEASE, aim=aim)
             previous = self._previous.get(i, Controls())
             batch.append(
@@ -116,31 +111,17 @@ class AimedShooter:
             self._previous.pop(i, None)
 
 
-FLOOR_LEFT_PX = 20.0
-"""x of the default map floor's left face (the floor spans tiles 1 to 38)."""
-
-FLOOR_TOP_PX = 560.0
-"""y of the default map floor's top surface."""
-
-
-def _at_floor_left_face(player: PlayerState) -> bool:
-    """Whether the player is pressed against the floor's left face."""
-    return (
-        player.x + player.radius <= FLOOR_LEFT_PX + 1.0
-        and player.y + player.radius > FLOOR_TOP_PX
-    )
-
-
 def _wall_stop_recoveries(server_url: str, seed: int) -> list[list[float]]:
     """Hold move right for 300 steps on one seed against an aimed shooter.
 
-    Returns, for each kill that follows a stop at the floor's left face, the
+    Returns, for each kill that follows a stop at a wall of the Foundry, the
     agent's x velocity on the two steps after the respawn.
     """
     env = SteppedVecEnv(
         num_envs=1,
         http_url=server_url,
         seed=seed,
+        map_type="foundry",
         opponent=AimedShooter(),
         termination_config=TerminationConfig(max_timesteps=None, max_deaths=None),
     )
@@ -156,7 +137,7 @@ def _wall_stop_recoveries(server_url: str, seed: int) -> list[list[float]]:
             total = _agent_deaths(env)
             died, deaths = total > deaths, total
             if not died:
-                if previous.dx > 0 and agent.dx == 0 and _at_floor_left_face(agent):
+                if previous.dx > 0 and agent.dx == 0:
                     stopped_by_wall = True
                 previous = agent
                 continue
@@ -310,9 +291,8 @@ class TestSteppedEnvBehaviour:
     def test_move_right_resumes_after_wall_and_respawn(self, server_url: str) -> None:
         """AC1.5: held move right is moving again within two steps of respawning.
 
-        The agent holds move right the whole time. On the default map walking
-        off the right edge wraps it onto the floor's left face, which stops
-        it; an opponent that aims at it shoots it, and the server respawns it
+        The agent holds move right the whole time. On the Foundry it
+        walks into walls, which stop it; an opponent that aims at it shoots it, and the server respawns it
         within the tick. Which seeds bring a kill after a wall stop depends on
         where the two players spawn, so several seeds are driven and every
         such kill is checked.
@@ -606,7 +586,7 @@ class TestSelfLanding:
         env = SteppedVecEnv(
             num_envs=1,
             http_url=server_url,
-            seed=0,
+            seed=6,  # spawns the players 280 px apart
             reward_config=RewardConfig(
                 timestep_penalty=0.0,
                 arrows_held_reward=self.HELD,

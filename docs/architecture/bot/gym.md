@@ -162,8 +162,8 @@ match (a server whose response does not confirm it raises a `SteppedEnvError`), 
 are [kill-target matches](termination.md#termination-gymterminationpy), and by default it
 uses `TerminationConfig.last_one_standing()`; a `last_standing` config for another number of
 opponents is refused. Which of the players the agent is, is drawn for each episode: players are
-placed in the order they joined, and on a map with fewer spawn locations than players (the default
-map has two) the last one starts on top of another and dies first more often, so an agent that
+placed in the order they joined, and on a map with fewer spawn locations than players (every
+shipped map has four) the last one starts on top of another and dies first more often, so an agent that
 always joined first would have an easier game than its opponents. The draw depends only on the run
 seed, the env and the episode. `bot model evaluate --num-opponents 2` plays one, and a
 comma-separated `--opponent ppo_gen_001,ppo_gen_002` names a different opponent for each seat.

@@ -47,8 +47,11 @@ func TestGameRoomReset_TwoPlayers_SpawnApart(t *testing.T) {
 	t.Parallel()
 
 	room, _ := newManualClockRoom(t, nil, WithSeed(1))
+	locations := len(room.currentMap().GetRespawnLocations())
+	wantArrangements := locations * (locations - 1)
+	resets := 50 * wantArrangements
 	arrangements := make(map[[2]game_maps.Coords]int)
-	for seed := range int64(spawnTestSeeds) {
+	for seed := range int64(resets) {
 		room.reset(&seed)
 		killer, victim := playerSpawn(t, room, "killer"), playerSpawn(t, room, "victim")
 		if killer == victim {
@@ -57,12 +60,12 @@ func TestGameRoomReset_TwoPlayers_SpawnApart(t *testing.T) {
 		arrangements[[2]game_maps.Coords{killer, victim}]++
 	}
 
-	if len(arrangements) != 2 {
-		t.Errorf("resets gave %d arrangements, want 2: %v", len(arrangements), arrangements)
+	if len(arrangements) != wantArrangements {
+		t.Errorf("resets gave %d arrangements, want %d: %v", len(arrangements), wantArrangements, arrangements)
 	}
 	for arrangement, count := range arrangements {
 		if count < 25 {
-			t.Errorf("arrangement %+v occurred %d times in %d resets, want at least 25", arrangement, count, spawnTestSeeds)
+			t.Errorf("arrangement %+v occurred %d times in %d resets, want at least 25", arrangement, count, resets)
 		}
 	}
 }
@@ -99,15 +102,11 @@ func TestGameRoomReset_SeededSpawn_IgnoresHistory(t *testing.T) {
 
 // respawnWithKillerAt kills the victim and brings it back while the killer stands at
 // the default map's spawn location with index killerAt. It returns where the victim
-// respawned and the map's other spawn location.
-func respawnWithKillerAt(t *testing.T, trainingOptions *TrainingOptions, seed int64, killerAt int) (got, free game_maps.Coords) {
+// respawned and the killer's location.
+func respawnWithKillerAt(t *testing.T, trainingOptions *TrainingOptions, seed int64, killerAt int) (got, occupied game_maps.Coords) {
 	t.Helper()
 	room, clock := newManualClockRoom(t, trainingOptions, WithSeed(seed))
-	locations := room.currentMap().GetRespawnLocations()
-	if len(locations) != 2 {
-		t.Fatalf("default map has %d spawn locations, want 2", len(locations))
-	}
-	occupied, free := *locations[killerAt], *locations[1-killerAt]
+	occupied = *room.currentMap().GetRespawnLocations()[killerAt]
 	killer, victim := roomPlayer(t, room, "killer"), roomPlayer(t, room, "victim")
 
 	placePlayer(room, killer, occupied.X, occupied.Y)
@@ -125,7 +124,7 @@ func respawnWithKillerAt(t *testing.T, trainingOptions *TrainingOptions, seed in
 	if playerDead(t, victim) {
 		t.Fatal("victim still dead at the respawn deadline")
 	}
-	return playerSpawn(t, room, "victim"), free
+	return playerSpawn(t, room, "victim"), occupied
 }
 
 func TestPlayerRespawn_OccupiedLocation_UsesOther(t *testing.T) {
@@ -143,9 +142,9 @@ func TestPlayerRespawn_OccupiedLocation_UsesOther(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			for seed := range int64(20) {
-				for killerAt := range 2 {
-					if got, free := respawnWithKillerAt(t, tt.trainingOptions, seed, killerAt); got != free {
-						t.Errorf("seed %d, killer at location %d: victim respawned at %+v, want %+v", seed, killerAt, got, free)
+				for killerAt := range 4 {
+					if got, occupied := respawnWithKillerAt(t, tt.trainingOptions, seed, killerAt); got == occupied {
+						t.Errorf("seed %d, killer at location %d: victim respawned there, at %+v", seed, killerAt, got)
 					}
 				}
 			}
@@ -157,13 +156,19 @@ func TestGameRoom_AllLocationsOccupied_StillSpawns(t *testing.T) {
 	t.Parallel()
 
 	spawns := make(map[game_maps.Coords]int)
+	locations := 0
 	for seed := range int64(spawnTestSeeds) {
 		room, _ := newManualClockRoom(t, nil, WithSeed(seed))
-		addPlayer(t, room, "third")
-		spawns[playerSpawn(t, room, "third")]++
+		locations = len(room.currentMap().GetRespawnLocations())
+		// The room has two players already. Each one takes a location of its own
+		for i := 2; i < locations; i++ {
+			addPlayer(t, room, fmt.Sprintf("player-%d", i))
+		}
+		addPlayer(t, room, "last")
+		spawns[playerSpawn(t, room, "last")]++
 	}
-	if len(spawns) != 2 {
-		t.Errorf("third player spawned at %v, want a draw over both locations", spawns)
+	if len(spawns) != locations {
+		t.Errorf("last player spawned at %v, want a draw over all %d locations", spawns, locations)
 	}
 }
 
@@ -176,11 +181,16 @@ func TestGameRoom_DeadPlayer_DoesNotOccupyLocation(t *testing.T) {
 		killer, victim := roomPlayer(t, room, "killer"), roomPlayer(t, room, "victim")
 		placePlayer(room, killer, locations[0].X, locations[0].Y)
 		placePlayer(room, victim, locations[1].X, locations[1].Y)
+		for i, location := range locations[2:] {
+			id := fmt.Sprintf("living-%d", i)
+			addPlayer(t, room, id)
+			placePlayer(room, roomPlayer(t, room, id), location.X, location.Y)
+		}
 		killer.SetState(constants.StateDead, true)
 
-		addPlayer(t, room, "third")
-		if got := playerSpawn(t, room, "third"); got != *locations[0] {
-			t.Errorf("seed %d: third player spawned at %+v, want the dead player's location %+v", seed, got, *locations[0])
+		addPlayer(t, room, "last")
+		if got := playerSpawn(t, room, "last"); got != *locations[0] {
+			t.Errorf("seed %d: last player spawned at %+v, want the dead player's location %+v", seed, got, *locations[0])
 		}
 	}
 }
@@ -188,21 +198,25 @@ func TestGameRoom_DeadPlayer_DoesNotOccupyLocation(t *testing.T) {
 func TestGameRoomSpawnLocation_OccupantDistance_DecidesFreeLocations(t *testing.T) {
 	t.Parallel()
 
-	room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", WithSeed(1))
+	room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", WithSeed(1))
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
-	left, right := *room.currentMap().GetRespawnLocations()[0], *room.currentMap().GetRespawnLocations()[1]
+	var all []game_maps.Coords
+	for _, location := range room.currentMap().GetRespawnLocations() {
+		all = append(all, *location)
+	}
+	first, others := all[0], all[1:]
 
 	tests := []struct {
 		name      string
 		occupants []game_maps.Coords
 		want      []game_maps.Coords
 	}{
-		{name: "no occupants", want: []game_maps.Coords{left, right}},
-		{name: "occupant at 100 px", occupants: []game_maps.Coords{{X: left.X + 60, Y: left.Y + 80}}, want: []game_maps.Coords{right}},
-		{name: "occupant past 100 px", occupants: []game_maps.Coords{{X: left.X + 60, Y: left.Y + 81}}, want: []game_maps.Coords{left, right}},
-		{name: "both occupied", occupants: []game_maps.Coords{left, right}, want: []game_maps.Coords{left, right}},
+		{name: "no occupants", want: all},
+		{name: "occupant at 100 px", occupants: []game_maps.Coords{{X: first.X + 60, Y: first.Y + 80}}, want: others},
+		{name: "occupant past 100 px", occupants: []game_maps.Coords{{X: first.X + 60, Y: first.Y + 81}}, want: all},
+		{name: "all occupied", occupants: all, want: all},
 	}
 
 	for _, tt := range tests {

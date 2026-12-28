@@ -24,7 +24,7 @@ func drawCodes(s *Server, codes ...string) *int {
 // newRoomWithCode returns a room that no server holds yet.
 func newRoomWithCode(t *testing.T, code string, opts ...RoomOption) *GameRoom {
 	t.Helper()
-	room, _, err := NewGameWithPlayerAndTrainingConfig("room", "player", "meta/default.json", nil, nil, opts...)
+	room, _, err := NewGameWithPlayerAndTrainingConfig("room", "player", "testdata/flat.json", nil, nil, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

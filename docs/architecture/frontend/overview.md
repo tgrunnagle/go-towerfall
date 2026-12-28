@@ -85,9 +85,11 @@ frontend/
 │   │   ├── ItemsDialog.js          # The window of items: a card per kind, turned on and off
 │   │   ├── ItemsDialog.css
 │   │   ├── MapPreview.js           # The lobby's picture of the chosen map, drawn by public/MapPreview.js
-│   │   ├── BotsPanel.js            # The "Bots" section of the game page
+│   │   ├── BotsTeamsDialog.js      # The window of the room's bots and teams on the game page, and its button
+│   │   ├── BotsTeamsDialog.css
+│   │   ├── BotsPanel.js            # The "Bots" section of that window, and useBots()
 │   │   ├── RoomSettingsDialog.js   # The window of advanced options on the game page, with the room's settings
-│   │   ├── TeamsPanel.js           # The "Teams" section of the game page
+│   │   ├── TeamsPanel.js           # The "Teams" section of that window
 │   │   └── GameWrapper.js          # Canvas element + game engine bridge
 │   └── pages/
 │       ├── LandingPage.js          # Create/join game lobby

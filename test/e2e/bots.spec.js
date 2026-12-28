@@ -1,6 +1,7 @@
 import {
-  addBotWithButton, addButton, botsSection, createGame, dashCooldownOf, difficultyChoice, expect, expectInGame, expectListed,
-  expectPlayerMoves, expectPlayers, expectPlaying, expectWalk, heldPlayers, joinAsSpectator, OPEN_MAP_TYPE, removeButton,
+  advancedOptions, openRoomSettings,
+  addBotWithButton, addButton, botsSection, botsTeamsButton, botsTeamsWindow, chooseDifficulty, closeBotsTeams, createGame, dashCooldownOf, difficultyChoice, expect, expectInGame, expectListed,
+  expectPlayerMoves, expectPlayers, expectPlaying, expectWalk, heldPlayers, joinAsSpectator, OPEN_MAP_TYPE, openBotsTeams, removeBotWithButton, removeButton,
   startTwoPlayerGame, test,
 } from './game.js';
 
@@ -66,10 +67,12 @@ test('with the shipped models the choice offers every difficulty, and an unknown
     models: [0, 1, 2].map((generation) => ({ modelId: `ppo_gen_00${generation}`, generation })),
   });
 
+  await openBotsTeams(alice);
   await expect(addButton(alice)).toBeVisible();
   await expect(difficultyChoice(alice)).toHaveValue('medium');
   await expect(difficultyChoice(alice).locator('option')).toHaveText(['Easy', 'Medium', 'Hard']);
   await expect(alice.locator('option', { hasText: 'Neural network' })).toHaveCount(0);
+  await closeBotsTeams(alice);
 
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
   await expectListed(alice, ['Bot 1 (M)']);
@@ -113,7 +116,6 @@ async function expectMoves(page, name) {
 test('the game master adds a bot with a button, and it moves, and removes it', async ({ newPlayerPage }) => {
   const alice = await newPlayerPage();
   await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
-  await expect(botsSection(alice)).toBeVisible();
   await expectListed(alice, []);
 
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
@@ -121,9 +123,35 @@ test('the game master adds a bot with a button, and it moves, and removes it', a
 
   await expectMoves(alice, 'Bot 1 (M)');
 
-  await removeButton(alice, 'Bot 1 (M)').click();
+  await removeBotWithButton(alice, 'Bot 1 (M)');
   await expectListed(alice, []);
   await expectPlayers(alice, ['Alice']);
+});
+
+test('the bots are in a window like that of the settings, one below the other', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+  // Nothing of it is on the page itself
+  await expect(addButton(alice)).toHaveCount(0);
+  await expect(botsSection(alice)).toHaveCount(0);
+  await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
+  await addBotWithButton(alice, 'Bot 2 (M)', ['Alice', 'Bot 1 (M)', 'Bot 2 (M)']);
+
+  const frame = (dialog) => dialog.evaluate((element) => {
+    const { borderImageSource, borderImageSlice, color, fontFamily } = getComputedStyle(element);
+    return { borderImageSource, borderImageSlice, color, fontFamily };
+  });
+  await openRoomSettings(alice);
+  const settingsFrame = await frame(advancedOptions(alice));
+  expect(settingsFrame.borderImageSource).toContain('url(');
+  await advancedOptions(alice).getByRole('button', { name: 'Cancel' }).click();
+
+  await openBotsTeams(alice);
+  expect(await frame(botsTeamsWindow(alice))).toEqual(settingsFrame);
+  const [first, second] = await Promise.all(['Bot 1 (M)', 'Bot 2 (M)'].map(name =>
+    botsSection(alice).getByRole('listitem').filter({ hasText: name }).boundingBox()));
+  expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+  expect(second.x).toBe(first.x);
 });
 
 test('the game master picks the difficulty of each bot, whose name has its mark', async ({ newPlayerPage }) => {
@@ -132,18 +160,22 @@ test('the game master picks the difficulty of each bot, whose name has its mark'
   await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
 
   // selectOption gives no focus by itself, as a click or a key of a player does
+  await openBotsTeams(alice);
   await difficultyChoice(alice).focus();
   await expect(difficultyChoice(alice)).toBeFocused();
   await difficultyChoice(alice).selectOption('Hard');
   await expect(difficultyChoice(alice)).not.toBeFocused();
+  await closeBotsTeams(alice);
   await addBotWithButton(alice, 'Bot 1 (H)', ['Alice', 'Bot 1 (H)']);
   await expectListed(alice, ['Bot 1 (H)']);
 
   await expectMoves(alice, 'Bot 1 (H)');
 
   // The choice keeps its value after an add, and the next number counts the marked name
+  await openBotsTeams(alice);
   await expect(difficultyChoice(alice)).toHaveValue('hard');
   await difficultyChoice(alice).selectOption('Easy');
+  await closeBotsTeams(alice);
   await addBotWithButton(alice, 'Bot 2 (E)', ['Alice', 'Bot 1 (H)', 'Bot 2 (E)']);
   await expectListed(alice, ['Bot 1 (H)', 'Bot 2 (E)']);
 });
@@ -151,10 +183,13 @@ test('the game master picks the difficulty of each bot, whose name has its mark'
 test('the other player sees the difficulty mark in the list, and no choice', async ({ newPlayerPage }) => {
   // AC1.3 of #490
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE });
-  await difficultyChoice(alice).selectOption('Hard');
+  await chooseDifficulty(alice, 'Hard');
   await addBotWithButton(alice, 'Bot 1 (H)', ['Alice', 'Bob', 'Bot 1 (H)']);
 
-  await expectListed(bob, ['Bot 1 (H)'], { timeout: LIST_INTERVAL_MS + 2_000 });
+  await expect(botsTeamsButton(bob)).toBeVisible({ timeout: LIST_INTERVAL_MS + 2_000 });
+  await openBotsTeams(bob);
+  await expectListed(bob, ['Bot 1 (H)']);
+  await openBotsTeams(alice);
   await expect(difficultyChoice(alice)).toBeVisible();
   await expect(difficultyChoice(bob)).toHaveCount(0);
 });
@@ -167,6 +202,7 @@ test('after a click on Add bot, Space dashes and adds no second bot', async ({ n
     if (request.method() === 'POST' && /\/api\/rooms\/[^/]+\/bots$/.test(new URL(request.url()).pathname)) adds++;
   });
   await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+  await openBotsTeams(alice);
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
   await expect(addButton(alice)).not.toBeFocused();
   expect(adds).toBe(1);
@@ -179,6 +215,13 @@ test('after a click on Add bot, Space dashes and adds no second bot', async ({ n
 
   // The dash came from the server after the key was released, so a second add would have been sent by now
   expect(adds).toBe(1);
+
+  // Escape gives the focus back to the button that opened the window, which Space must not press
+  await alice.keyboard.press('Escape');
+  await expect(botsTeamsWindow(alice)).toHaveCount(0);
+  await expect(botsTeamsButton(alice)).not.toBeFocused();
+  await alice.keyboard.press('Space');
+  await expect(botsTeamsWindow(alice)).toHaveCount(0);
   await expectListed(alice, ['Bot 1 (M)']);
 });
 
@@ -191,15 +234,18 @@ test('the bots after a reload, for the other player and a spectator, and for the
   };
   const carol = await joinAsSpectator(newPlayerPage, 'Carol', room);
 
-  // Others see no section while there is no bot
-  await expect(botsSection(bob)).toBeHidden();
-  await expect(botsSection(carol)).toBeHidden();
+  // Others have no button for the window while there is no bot
+  await expect(botsTeamsButton(alice)).toBeVisible();
+  await expect(botsTeamsButton(bob)).toHaveCount(0);
+  await expect(botsTeamsButton(carol)).toHaveCount(0);
 
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bob', 'Bot 1 (M)']);
   await addBotWithButton(alice, 'Bot 2 (M)', ['Alice', 'Bob', 'Bot 1 (M)', 'Bot 2 (M)']);
 
   // The others ask for the list every 10 s, and have no buttons
   for (const page of [bob, carol]) {
+    await expect(botsTeamsButton(page)).toBeVisible({ timeout: LIST_INTERVAL_MS + 2_000 });
+    await openBotsTeams(page);
     await expectListed(page, ['Bot 1 (M)', 'Bot 2 (M)'], { timeout: LIST_INTERVAL_MS + 2_000 });
     await expect(addButton(page)).toHaveCount(0);
     await expect(difficultyChoice(page)).toHaveCount(0);
@@ -209,7 +255,7 @@ test('the bots after a reload, for the other player and a spectator, and for the
   await alice.reload();
   await expectInGame(alice, 'Alice');
   await expectListed(alice, ['Bot 1 (M)', 'Bot 2 (M)']);
-  await removeButton(alice, 'Bot 1 (M)').click();
+  await removeBotWithButton(alice, 'Bot 1 (M)');
   await expectListed(alice, ['Bot 2 (M)']);
   await expectPlayers(alice, ['Alice', 'Bob', 'Bot 2 (M)']);
 
@@ -231,8 +277,10 @@ test('a spectator takes over a game of bots once the creator exits, and adds and
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
   const carol = await joinAsSpectator(newPlayerPage, 'Carol', room);
   await expect(carol.getByText('Game master: Alice')).toBeVisible();
+  await openBotsTeams(carol);
   await expectListed(carol, ['Bot 1 (M)']);
   await expect(botsSection(carol).getByRole('button')).toHaveCount(0);
+  await closeBotsTeams(carol);
 
   await alice.getByRole('button', { name: 'Exit Game' }).click();
   await expect(carol.getByText('Game master: you')).toBeVisible();
@@ -242,7 +290,7 @@ test('a spectator takes over a game of bots once the creator exits, and adds and
   await expectListed(carol, ['Bot 1 (M)', 'Bot 2 (M)']);
   await expectWalk(carol, ['Bot 1 (M)', 'Bot 2 (M)']);
 
-  await removeButton(carol, 'Bot 1 (M)').click();
+  await removeBotWithButton(carol, 'Bot 1 (M)');
   await expectListed(carol, ['Bot 2 (M)']);
   await expectPlayers(carol, ['Bot 2 (M)']);
   await expect(carol.getByText('Game master: you')).toBeVisible();
@@ -268,11 +316,12 @@ test('of two spectators one is the game master once the creator exits, and the o
   const [master, other] = await you(watchers[0]).isVisible() ? watchers : [...watchers].reverse();
   await expect(you(master)).toBeVisible();
   await expect(other.page.getByText(`Game master: ${master.name}`)).toBeVisible();
+  for (const { page } of watchers) await openBotsTeams(page);
   await expect(addButton(master.page)).toBeVisible();
   await expect(addButton(other.page)).toHaveCount(0);
 });
 
-test('without the list of bots there is no Bots section, and the game goes on', async ({ newPlayerPage }) => {
+test('without the list of bots there is no Bots button, and the game goes on', async ({ newPlayerPage }) => {
   const alice = await newPlayerPage();
   let refused = 0;
   await alice.route('**/api/rooms/*/bots', async (route) => {
@@ -285,12 +334,12 @@ test('without the list of bots there is no Bots section, and the game goes on', 
   await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
 
   await expect.poll(() => refused).toBeGreaterThan(0);
-  await expect(botsSection(alice)).toBeHidden();
+  await expect(botsTeamsButton(alice)).toHaveCount(0);
   await expectPlayerMoves(alice, 'Alice');
 
   // It comes back with the list
   await alice.unroute('**/api/rooms/*/bots');
-  await expect(botsSection(alice)).toBeVisible({ timeout: LIST_INTERVAL_MS + 2_000 });
+  await expect(botsTeamsButton(alice)).toBeVisible({ timeout: LIST_INTERVAL_MS + 2_000 });
 });
 
 test('a refused add shows the server\'s error, and the game goes on', async ({ newPlayerPage }) => {
@@ -304,6 +353,7 @@ test('a refused add shows the server\'s error, and the game goes on', async ({ n
   }
 
   // A game has at most 4 bots of the Bot Service
+  await openBotsTeams(alice);
   await addButton(alice).click();
   await expect(botsSection(alice).getByRole('alert')).toHaveText('This game has the most bots it can have');
   await expectListed(alice, ['Bot 1 (M)', 'Bot 2 (M)', 'Bot 3 (M)', 'Bot 4 (M)']);
