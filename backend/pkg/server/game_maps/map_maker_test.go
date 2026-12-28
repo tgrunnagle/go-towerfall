@@ -458,6 +458,34 @@ func TestCreateMapFromFile_ShippedMaps_SpawnsAreClearAndAboveGround(t *testing.T
 	}
 }
 
+// Ready player one is one floor in the middle of the room, narrower than it, with two spawn
+// locations over each half.
+func TestCreateMapFromFile_Default_NarrowFloorInTheMiddle(t *testing.T) {
+	t.Parallel()
+
+	m := loadMap(t, filepath.Join("meta", "default.json"))
+	blocks := blockPoints(t, m)
+	if len(blocks) != 1 {
+		t.Fatalf("got %d blocks, want one floor", len(blocks))
+	}
+	topLeft, bottomRight := blocks[0][0], blocks[0][2]
+	if topLeft.X != 160 || topLeft.Y != 300 || bottomRight.X != 640 || bottomRight.Y != 320 {
+		t.Errorf("floor from (%v,%v) to (%v,%v), want (160,300) to (640,320)", topLeft.X, topLeft.Y, bottomRight.X, bottomRight.Y)
+	}
+	left, right := 0, 0
+	for _, spawn := range m.GetRespawnLocations() {
+		switch {
+		case spawn.X > topLeft.X && spawn.X < 400 && spawn.Y < topLeft.Y:
+			left++
+		case spawn.X > 400 && spawn.X < bottomRight.X && spawn.Y < topLeft.Y:
+			right++
+		}
+	}
+	if left != 2 || right != 2 {
+		t.Errorf("%d spawn locations over the left half and %d over the right one, want 2 and 2", left, right)
+	}
+}
+
 // Two players near two spawn locations of one map would leave the others of a full match to spawn
 // on top of them, so every map has a location for each of four players, none within the distance
 // at which a player at one occupies another.

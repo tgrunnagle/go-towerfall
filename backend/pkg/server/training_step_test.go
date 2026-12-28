@@ -1129,6 +1129,9 @@ func TestTrainingStep_Release_StartsShotCooldown(t *testing.T) {
 	const ticks = 4
 	s := newSteppedServer(t)
 	pair := newSteppedPair(t, s, nil)
+	// Far enough from where its arrow lands that it does not pick the arrow up again
+	placePlayer(pair.room, roomPlayer(t, pair.room, pair.firstID), openX-200, openY)
+	placePlayer(pair.room, roomPlayer(t, pair.room, pair.secondID), openX+200, openY)
 	press := map[string][]types.BotAction{pair.firstID: {clickAction(true)}}
 	release := map[string][]types.BotAction{pair.firstID: {clickAction(false)}}
 	shooting := func(result stepRoomResult) bool {

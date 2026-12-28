@@ -60,16 +60,20 @@ one player never holds both, and 14 clouds of 4 to 12 cells that go when stood o
 later, with no floor, so a player who runs out of clouds wraps around the bottom of the room. The
 others have blocks only. Ready player one (`default`) is the simplest: one floor of 24 cells in the
 middle of the room (row 15, columns 8 to 31), with two spawn locations above each half of it, and
-open space all around, so a player who walks off it wraps around the room. Bots train on the Foundry and Cloud Castle as well as on the maps with
-blocks only: a run's [room settings](../bot/gym.md#stepped-vector-environment-gymstepped_envpy)
+open space all around, so a player who walks off it wraps around the room
+(`TestCreateMapFromFile_Default_NarrowFloorInTheMiddle`). Bots train on the Foundry and Cloud Castle
+as well as on the maps with blocks only: a run's [room settings](../bot/gym.md#stepped-vector-environment-gymstepped_envpy)
 spread its rooms over the maps it names, with item drops, hazards turned off and sudden death in its
 stepped rooms. A test checks that a player falling straight down from each spawn location of every
 map lands on a block and passes no pad and no spikes on the way
 (`TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes`).
 
-The tests of the backend's rules play on a map that is not shipped, `testdata/flat.json` in
+Most backend tests that build a room directly, as those of the items and of stomps do, use a map that
+is not shipped, `testdata/flat.json` in
 [game_maps/testdata/](../../../backend/pkg/server/game_maps/testdata/): a floor along the bottom of
-the room. No request can name it, and it is in no rotation.
+the room. No request can name it, and it is in no rotation. Tests that create the room with a
+request, as those of stepped rooms and training steps do, play on the shipped `default` map, so a
+change of that map can break them.
 
 Every map has the same canvas size, 40×30 cells (800×600 px), which a test checks
 (`TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize`): a room with [map rotation](matches.md#matches)

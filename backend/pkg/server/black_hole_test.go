@@ -12,7 +12,7 @@ import (
 	"go-ws-server/pkg/server/types"
 )
 
-// Where a loose arrow lies on the ground of the default map; a player rests there at groundY
+// Where a loose arrow lies on the ground of the flat test map; a player rests there at groundY
 const groundArrowY = bombLandY
 
 // besideHole returns the x at which a player that rests on the ground is so many px from a

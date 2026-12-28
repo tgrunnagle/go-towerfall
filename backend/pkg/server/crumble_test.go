@@ -13,7 +13,7 @@ import (
 	"go-ws-server/pkg/server/types"
 )
 
-// A crumbling platform of 4 cells in the open air of the default map, 140 px above its ground.
+// A crumbling platform of 4 cells in the open air of the flat test map, 140 px above its ground.
 const (
 	crumbleLeft  = 360.0
 	crumbleTop   = 400.0
@@ -36,7 +36,7 @@ func rectAt(left, top, width, height float64) []*geo.Point {
 	}
 }
 
-// crumbleRoom returns a room on the default map whose two first players are dead for good, with a
+// crumbleRoom returns a room on the flat test map whose two first players are dead for good, with a
 // crumbling platform "crumble" of 4 cells and a player "player" at rest in its middle.
 func crumbleRoom(t *testing.T) (*GameRoom, *simclock.ManualClock, *game_objects.PlayerGameObject, *game_objects.CrumbleGameObject) {
 	t.Helper()

@@ -76,7 +76,7 @@ func blinkRoom(t *testing.T) (*GameRoom, func() *types.GameUpdate) {
 	return room, func() *types.GameUpdate { return tickUpdate(t, room, clock) }
 }
 
-// The default map has its floor from y = 560. The other surfaces are blocks of the case.
+// The flat test map has its floor from y = 560. The other surfaces are blocks of the case.
 func TestBlinkArrow_Lands_ShooterFits(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {

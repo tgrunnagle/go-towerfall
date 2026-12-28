@@ -101,7 +101,7 @@ func TestGameRoomReset_SeededSpawn_IgnoresHistory(t *testing.T) {
 }
 
 // respawnWithKillerAt kills the victim and brings it back while the killer stands at
-// the default map's spawn location with index killerAt. It returns where the victim
+// the flat test map's spawn location with index killerAt. It returns where the victim
 // respawned and the killer's location.
 func respawnWithKillerAt(t *testing.T, trainingOptions *TrainingOptions, seed int64, killerAt int) (got, occupied game_maps.Coords) {
 	t.Helper()
