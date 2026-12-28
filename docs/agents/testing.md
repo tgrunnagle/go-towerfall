@@ -46,6 +46,7 @@ Two other `verify:` kinds appear in issues:
 
 | Tests | Command | Needs |
 | --- | --- | --- |
+| Every suite but the slow ones | `task verify` | Docker; it deploys this checkout |
 | Backend, unit and loopback | `task be:test` (`be:test:short` skips the slow ones, `be:test:race` adds the race detector) | nothing; `be:test:race` needs cgo and a C compiler |
 | bot2 unit | `task bot2:test:unit` | nothing |
 | bot2 slow unit | `task bot2:test:unit:slow` | nothing |
@@ -55,7 +56,13 @@ Two other `verify:` kinds appear in issues:
 | Game client unit | `task fe:test:unit` | Node; no `npm ci` |
 | Browser (e2e) | `task fe:test:e2e` | a `task compose` deployment of this checkout |
 
-Against the real stack, from the repository root in a POSIX shell (Git Bash on Windows):
+The table in [CLAUDE.md](../../CLAUDE.md#verifying-a-change) says when to run which.
+
+`task verify` (`test/verify.sh`) runs the static checks, the unit suites and `task compose` side by side, then the integration tests, then the browser tests by themselves, because they play in real time and a busy machine can fail them. A failed suite doesn't stop the others. Each suite's output is in `.verify/<suite>.log`, and the summary with the commit, exit codes and test counts in `.verify/summary.txt`. It leaves the deployment up for reruns: remove it with `task compose:down`.
+
+`bot2:test:unit` runs on up to 8 processes and `bot2:test:integration:fast` on up to 4 (pytest-xdist). Pass `WORKERS=0` to run one in a single process, for example to rule out that tests disturb each other.
+
+To run one suite against the real stack, from the repository root in a POSIX shell (Git Bash on Windows):
 
 ```bash
 task compose                   # deploys this checkout on free ports
@@ -81,7 +88,7 @@ While you work on one test:
 
 The last one needs `task fe:test:e2e` to have run once, which installs the package and the browser. A failed browser test leaves a trace in `test/e2e/test-results/`; open it with `npx playwright show-trace <trace.zip>`.
 
-Before you finish, run the full suite of each component you changed and of each level you added a test to. Draft PRs run no tests in CI, and the slow bot2 tests run only in `nightly.yml`, never on a PR, so an AC shown by a slow test needs a local run.
+Before the first push, each suite the branch touches passes once, and each level you added a test to. After that, rerun only what new commits touch, and let CI run every suite on the ready PR. Draft PRs run no tests in CI, and the slow bot2 tests run only in `nightly.yml`, never on a PR, so an AC shown by a slow test needs a local run.
 
 ## Writing tests
 
@@ -89,7 +96,7 @@ Before you finish, run the full suite of each component you changed and of each 
 
 - Look for an existing test file and helpers for the feature first, and extend them.
 - Wait for a condition, not for a time. A fixed wait is only for input held for a set time (drawing the bow) or for showing that nothing happens.
-- Each test sets up its own room and passes alone, in any order, and beside other runs against the same server.
+- Each test sets up its own room and passes alone, in any order, and beside other tests: the bot2 suites run on several processes, against the same server. Give files and ports names of the test's own (`tmp_path`, port 0).
 - Retries are off. Fix or remove a flaky test; don't add a retry, a longer sleep, or a skip.
 - Don't delete, skip or loosen an existing test to get a pass. If the change makes one wrong, update it and explain why in the PR.
 

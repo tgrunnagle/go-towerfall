@@ -38,6 +38,19 @@ vars:
 
 tasks:
   #
+  # verification of a whole branch
+  #
+  verify:
+    desc: >-
+      Run every local suite once, side by side where they don't disturb each other: lint and type
+      checks, the unit suites, the frontend build, then the bot2 integration tests (not slow) and
+      the browser tests against a task compose deployment it makes. Prints one summary; the logs
+      are in .verify/
+    silent: true
+    cmds:
+      - '"{{.BASH}}" test/verify.sh'
+
+  #
   # docker compose (local deployment) tasks
   #
   # Parameters: DEPLOY_NAME=... names the deployment (default: towerfall-<dir>-<hash>),
@@ -272,17 +285,24 @@ tasks:
 
   bot2:test:unit:
     dir: bot2
-    desc: Run bot2 unit tests only (excluding slow tests, no server required)
+    desc: Run bot2 unit tests only (excluding slow tests, no server required), on up to 8 processes (WORKERS=n to change, 0 for one process)
+    # pytest-xdist: "auto" is one worker per CPU, and the cap leaves room for other checkouts.
+    # The integration tests get fewer, as they share one game server. One thread per worker for
+    # torch and numpy, which would otherwise each start one per CPU.
+    env: &bot2_test_env
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     cmds:
-      - uv run pytest tests/unit/ -v -m "not slow"
+      - uv run pytest tests/unit/ -v -m "not slow" -n {{.WORKERS | default "auto"}} --maxprocesses=8 --dist worksteal
     deps:
       - bot2:install
 
   bot2:test:unit:cover:
     dir: bot2
     desc: Run bot2 unit tests (excluding slow) with coverage; writes a per-package table to bot2/coverage.md (no threshold)
+    env: *bot2_test_env
     cmds:
-      - uv run pytest tests/unit/ -v -m "not slow" --cov=bot --cov-report=term --cov-report=json:coverage.json
+      - uv run pytest tests/unit/ -v -m "not slow" -n {{.WORKERS | default "auto"}} --maxprocesses=8 --dist worksteal --cov=bot --cov-report=term --cov-report=json:coverage.json
       - uv run python scripts/coverage_table.py coverage.json > coverage.md
       - cat coverage.md
     deps:
@@ -306,9 +326,10 @@ tasks:
 
   bot2:test:integration:fast:
     dir: bot2
-    desc: Run bot2 integration tests (excluding slow tests, requires running server)
+    desc: Run bot2 integration tests (excluding slow tests, requires running server), on up to 4 processes (WORKERS=n to change, 0 for one process)
+    env: *bot2_test_env
     cmds:
-      - uv run pytest tests/integration/ -v -m "not slow"
+      - uv run pytest tests/integration/ -v -m "not slow" -n {{.WORKERS | default "auto"}} --maxprocesses=4 --dist worksteal
     deps:
       - bot2:install
 

@@ -23,16 +23,38 @@ Keep this file short: a rule for one component or workflow goes in its guide, an
 
 ## Commands
 
-Prefer `task` commands (`Taskfile.yml`; `task --list` shows them all) to calling tools directly. Before you finish a change, run the ones for what you changed:
+Prefer `task` commands (`Taskfile.yml`; `task --list` shows them all) to calling tools directly. Outside a task, run Python through `uv` (`uv run python`).
 
-- `backend/`: `task be:check` (build, vet, test) and `task be:lint`
-- `bot2/`: `task bot2:check` (lint, format, typecheck) and `task bot2:test:unit`. Outside a task, run Python through `uv` (`uv run python`).
-- `frontend/`: `task fe:build` and `task fe:test:unit`
-- `k8s/`: `task k8s:validate` and `task k8s:lint`
-- `.github/workflows/`: `task workflows:lint`
-- any markdown file: `task docs:check`
-- anything a test at a higher level covers: the e2e and integration tests too (see [docs/agents/testing.md](docs/agents/testing.md))
-- any component's code: check that `docs/architecture/` still describes it (see "Architecture docs" below)
+## Verifying a change
+
+This table decides which checks a change calls for. It also applies when a skill or workflow says to run more, to take a fresh baseline, to rerun everything at each gate, or not to rely on CI:
+
+| When | Run |
+| --- | --- |
+| Before the first change | Nothing: CI ran the suites on the PRs that `main` is made of. If a test fails later and you doubt your change is the cause, run that test at the base commit |
+| While editing | The tests of the code you are changing, by file or name ([docs/agents/testing.md](docs/agents/testing.md) has the commands) |
+| Before each commit, review fixes and conflict merges included | The static checks below for what the commit touches, and the tests of the changed code |
+| Before the first push of a branch | The suites below that the branch touches, once: `task verify` when it changes `backend/` or `bot2/` |
+| Before later pushes | Only the suites below that the new commits touch |
+| Final commit | CI, which runs every suite the PR's paths call for once the PR is ready (a draft gets only the static checks) |
+
+| Change | Static checks | Suites |
+| --- | --- | --- |
+| `backend/` | `task be:build`, `be:vet`, `be:lint` | `task be:test`, `bot2:test:integration:fast`, `fe:test:e2e` |
+| `bot2/` | `task bot2:check` | `task bot2:test:unit`, `bot2:test:integration:fast`, and `fe:test:e2e` if live bots change |
+| `frontend/`, `test/e2e/` | `task fe:build` | `task fe:test:unit`, `fe:test:e2e` |
+| `k8s/` | `task k8s:validate`, `k8s:lint` | |
+| `.github/workflows/` | `task workflows:lint` | |
+| any markdown file | `task docs:check` | |
+
+- **`task verify` runs every suite once**, side by side where they don't disturb each other, and deploys this checkout itself. Its summary has the commit, exit codes and counts to quote as evidence. Don't chain the suites by hand instead.
+- **A pass counts until the code it covers changes.** Record the commit with the result, and don't rerun a suite for a new stage of a workflow. A commit that changes only docs or comments keeps the results.
+- **After a failure, rerun only the tests that failed** until they pass, then the suite once if the fix changed code that others use. A test that passes alone but failed in the suite may be flaky: note both results.
+- **Run a command that takes over 2 minutes in the background** and wait for its completion notice. Don't poll it with `sleep`, start a second copy, or wait for a quiet machine.
+- **CI doesn't run the slow tests** (`*:slow`) on PRs: run the ones the change touches once, before the first push.
+- **When CI can't run**, the final commit needs local proof instead: `task verify` once, after the reviews are done.
+
+Before you finish, also check that `docs/architecture/` still describes the code (see "Architecture docs" below).
 
 ## Tests for acceptance criteria
 
