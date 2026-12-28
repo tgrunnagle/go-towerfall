@@ -132,7 +132,7 @@ test('four players play a round two against two, and all see the teams and which
   await expectShown(all, 'Orange wins the round', 'Alice, Carol  2', 'Bob, Dave  0');
 });
 
-test('a player switches teams with T outside the rounds, and not while one is played', async ({ newPlayerPage }) => {
+test('a player switches teams with T outside the rounds, and the last of a team cannot while one is played', async ({ newPlayerPage }) => {
   const alice = await newPlayerPage();
   const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', teams: 'Two teams', items: 'No items' });
   const teamOf = async (page, name) => (await heldTeamPlayers(page))[name]?.team;
@@ -150,12 +150,13 @@ test('a player switches teams with T outside the rounds, and not while one is pl
   await expectInGame(bob, 'Bob');
   await expect.poll(() => teamOf(alice, 'Bob')).toBe(1);
 
-  // While the round is played nobody switches, and there is no hint
+  // Once the match is on, the last player of a team cannot switch, and there is no hint
   await expectPlaying(alice);
   await alice.keyboard.press('t');
   await alice.waitForTimeout(500);
   expect(await teamOf(alice, 'Alice')).toBe(2);
-  expect(await shownTexts(alice)).not.toContain('Press T or View to switch teams');
+  const texts = await shownTexts(alice);
+  expect(texts.filter(text => /^Press T|next round$/.test(text))).toEqual([]);
 });
 
 // The "Teams" section of the window of bots and teams, and the names it lists under a team
@@ -207,18 +208,72 @@ test('at the end of a match the game master pauses, adds a bot and moves it to t
   await expect(bob.getByRole('button', { name: /^Switch team/ })).toHaveCount(0);
 });
 
-test('while a round is played Switch team says that teams change only between rounds, and the game goes on', async ({ newPlayerPage }) => {
+test('while a round is played Switch team refuses to empty a team, and the game goes on', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', teams: 'Two teams', items: 'No items' });
   await expectTeams([alice, bob], ['Alice'], ['Bob']);
   await expectPlaying(alice);
   await openBotsTeams(alice);
   await switchButton(alice, 'Bob').click();
-  await expect(teamsSection(alice).getByRole('alert')).toHaveText('Teams change only between rounds');
+  await expect(teamsSection(alice).getByRole('alert')).toHaveText('A team cannot be left empty');
   await expectTeams([alice, bob], ['Alice'], ['Bob']);
   expect((await heldRoom(alice)).phase).toBe('playing');
   // With the window closed the keys play
   await closeBotsTeams(alice);
   await expectPlayerMoves(alice, 'Alice', bob);
+});
+
+test('switches with T and by the game master during a round take effect in the next one', async ({ newPlayerPage }) => {
+  test.setTimeout(90_000);
+  const alice = await newPlayerPage();
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', teams: 'Two teams', items: 'No items' });
+  const pages = { Alice: alice };
+  for (const name of ['Bob', 'Carol', 'Dave']) {
+    const page = await newPlayerPage();
+    await fillJoinForm(page, name, room);
+    await submitJoinForm(page);
+    await expectInGame(page, name);
+    pages[name] = page;
+  }
+  const all = Object.values(pages);
+  const waits = (page, name) => teamsSection(page).getByRole('listitem').filter({ hasText: name }).getByText('next round');
+  await expectTeams(all, ['Alice', 'Carol'], ['Bob', 'Dave']);
+  await expectPlaying(alice);
+
+  // Carol, who waits for round 2, is told how, switches, changes her mind, and switches again
+  await expectShown([pages.Carol], 'Press T or View to switch teams next round');
+  await pages.Carol.keyboard.press('t');
+  await expectShown([pages.Carol], 'You join Blue next round', 'Press T or View to stay on your team');
+  await pages.Carol.keyboard.press('t');
+  await expectShown([pages.Carol], 'Press T or View to switch teams next round');
+  await pages.Carol.keyboard.press('t');
+  await expectShown([pages.Carol], 'You join Blue next round');
+
+  // The game master moves Bob, who is alive
+  await openBotsTeams(alice);
+  await expect(waits(alice, 'Carol')).toHaveText('Blue next round');
+  await switchButton(alice, 'Bob').click();
+  await expect(waits(alice, 'Bob')).toHaveText('Orange next round');
+  await closeBotsTeams(alice);
+  await expectShown([pages.Bob], 'You join Orange next round');
+
+  // The round goes on, and is won, with the teams it began with
+  await expectTeams(all, ['Alice', 'Carol'], ['Bob', 'Dave']);
+  expect((await heldRoom(alice)).phase).toBe('playing');
+  await killTeam2(pages);
+  await expectShown(all, 'Orange wins the round', 'Alice, Carol  1', 'Bob, Dave  0');
+
+  // Round 2 has the new teams, and nobody waits any more
+  await expectShown(all, 'Alice, Bob  1', 'Carol, Dave  0');
+  for (const page of all) {
+    await expect.poll(async () => Object.entries(await heldTeamPlayers(page)).map(([name, { team }]) => [name, team]).sort())
+      .toEqual([['Alice', 1], ['Bob', 1], ['Carol', 2], ['Dave', 2]]);
+  }
+  await openBotsTeams(alice);
+  await expect(teamsSection(alice).getByText('next round')).toHaveCount(0);
+  await closeBotsTeams(alice);
+  await expectPlaying(alice);
+  await killTeam2(pages);
+  await expectShown(all, 'Orange wins the round', 'Alice, Bob  2', 'Carol, Dave  0');
 });
 
 test('a match room without teams has no Teams section', async ({ newPlayerPage }) => {

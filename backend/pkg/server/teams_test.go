@@ -623,15 +623,6 @@ func TestTeams_SwitchTeam_OutsideRounds(t *testing.T) {
 		want  bool
 	}{
 		{name: "in the countdown", reach: func(*matchTest) {}, want: true},
-		{name: "while a round is played", reach: func(m *matchTest) { m.playRound(1) }, want: false},
-		{
-			name: "while a round is played, dead",
-			reach: func(m *matchTest) {
-				m.playRound(1)
-				m.kill("victim", "third")
-			},
-			want: false,
-		},
 		{
 			name: "after a round",
 			reach: func(m *matchTest) {
@@ -747,6 +738,135 @@ func TestTeams_SwitchTeam_KeepsBothTeams(t *testing.T) {
 		}
 		team.switchTeam(spectator.ID, false)
 		team.switchTeam("unknown", false)
+	})
+}
+
+// assertQueuedTeams checks the switches that wait for the next round, as the scores tell them.
+func (m *matchTest) assertQueuedTeams(want map[string]int) {
+	m.t.Helper()
+	got := make(map[string]int)
+	for _, score := range m.room.matchInfo().Scores {
+		if score.NextTeam != 0 {
+			got[score.PlayerID] = score.NextTeam
+		}
+	}
+	if !maps.Equal(got, want) {
+		m.t.Errorf("queued teams = %v, want %v", got, want)
+	}
+}
+
+func TestTeams_SwitchTeam_DuringRound(t *testing.T) {
+	t.Parallel()
+	all := map[string]int{"killer": team1, "victim": team2, "third": team1, "fourth": team2}
+	switched := map[string]int{"killer": team1, "victim": team2, "third": team2, "fourth": team2}
+	queued := map[string]int{"third": team2}
+	endRound := func(m *matchTest) {
+		m.kill("killer", "victim")
+		m.kill("killer", "fourth")
+	}
+
+	t.Run("it takes effect as the next round starts", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 2)
+		m.switchTeam("third", true)
+		m.assertTeams(all)
+		m.assertQueuedTeams(queued)
+		// The round is still won by the teams it began with
+		endRound(m)
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		m.assertTeamWinner(team1)
+		m.assertTeams(all)
+		m.assertQueuedTeams(queued)
+		m.tick(roundOverTime)
+		m.assertPhase(types.MatchPhaseCountdown, 2)
+		m.assertTeams(switched)
+		m.assertQueuedTeams(nil)
+		m.assertTeamWins(map[int]int{team1: 1})
+	})
+
+	t.Run("a dead player can too, into the next match", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 1)
+		m.kill("victim", "third")
+		m.switchTeam("third", true)
+		endRound(m)
+		m.assertPhase(types.MatchPhaseMatchOver, 1)
+		m.assertTeams(all)
+		m.tick(matchOverTime)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		m.assertTeams(switched)
+	})
+
+	for _, after := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a second switch takes it back, after the round: %v", after), func(t *testing.T) {
+			t.Parallel()
+			m := newTeamMatchTest(t, 2)
+			m.switchTeam("third", true)
+			if after {
+				endRound(m)
+				m.assertPhase(types.MatchPhaseRoundOver, 1)
+			}
+			m.switchTeam("third", true)
+			m.assertQueuedTeams(nil)
+			if !after {
+				endRound(m)
+			}
+			m.tick(roundOverTime)
+			m.assertPhase(types.MatchPhaseCountdown, 2)
+			m.assertTeams(all)
+		})
+	}
+
+	t.Run("the queue cannot empty a team, and players can trade places", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 2)
+		m.switchTeam("third", true)
+		m.switchTeam("killer", false)
+		m.switchTeam("victim", true)
+		m.switchTeam("killer", true)
+		m.assertQueuedTeams(map[string]int{"killer": team2, "third": team2, "victim": team1})
+		endRound(m)
+		m.tick(roundOverTime)
+		m.assertTeams(map[string]int{"killer": team2, "third": team2, "victim": team1, "fourth": team2})
+	})
+
+	t.Run("a leave that would let the queue empty a team keeps one player on it", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 2)
+		m.switchTeam("third", true)
+		m.room.RemovePlayer("killer")
+		m.kill("third", "victim")
+		m.kill("third", "fourth")
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		m.tick(roundOverTime)
+		m.assertPhase(types.MatchPhaseCountdown, 2)
+		m.assertTeams(map[string]int{"third": team1, "victim": team2, "fourth": team2})
+		m.assertQueuedTeams(nil)
+	})
+
+	t.Run("a switch after the round that would empty a team until the next waits too", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 2)
+		m.room.RemovePlayer("third")
+		m.switchTeam("victim", true)
+		endRound(m)
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		m.switchTeam("killer", true)
+		m.assertTeams(map[string]int{"killer": team1, "victim": team2, "fourth": team2})
+		m.tick(roundOverTime)
+		m.assertPhase(types.MatchPhaseCountdown, 2)
+		m.assertTeams(map[string]int{"killer": team2, "victim": team1, "fourth": team2})
+	})
+
+	t.Run("who joins goes to the smaller team of the next round", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamMatchTest(t, 2)
+		m.room.RemovePlayer("fourth")
+		m.switchTeam("third", true)
+		m.join("fifth")
+		if got := roomPlayer(t, m.room, "fifth").Team(); got != team1 {
+			t.Errorf("the fifth is on team %d, want %d", got, team1)
+		}
 	})
 }
 

@@ -245,8 +245,8 @@ const GamePage = () => {
             <p>Take the giant item, a mushroom, and for 8 s you are twice as big, once there is room, and your hard landings throw the others on the ground up</p>
             <p>Take the present, and you hold a hot potato: in 6 s it explodes and kills you and everyone near. Touch another player to pass it on</p>
             <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
-            <p>In a match of two teams, press <strong>T</strong> to switch teams before a round, between rounds or while the game master pauses</p>
-            <p>The game master moves a player or a bot to the other team with <strong>Switch team</strong> in the <strong>Bots and teams</strong> window, before a round, between rounds or during the pause</p>
+            <p>In a match of two teams, press <strong>T</strong> to switch teams. During a round the switch waits for the next one, and <strong>T</strong> again takes it back</p>
+            <p>The game master moves a player or a bot to the other team with <strong>Switch team</strong> in the <strong>Bots and teams</strong> window. During a round the move waits for the next one</p>
             <p>The game master presses <strong>O</strong> at the end of a match to change the settings before the next one, and <strong>O</strong> again to go on</p>
             <p>Click <strong>Spectate</strong> to watch without playing, and <strong>Play</strong> to come back</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>

@@ -172,7 +172,9 @@ test('the newest full update says who is on which team, and none in a room witho
     assert.equal(teamsAfter(update(7, true, undefined)), null);
     assert.deepEqual(shown, [first, moved, null, [{ playerId: 'p1', name: 'P1', team: 1 }], null]);
 
-    teamsAfter(update(8, true, match(score('p1', 1))));
+    // With the team of one whose switch waits for the next round
+    assert.deepEqual(teamsAfter(update(8, true, match({ ...score('p1', 1), nextTeam: 2 }))),
+        [{ playerId: 'p1', name: 'P1', team: 1, nextTeam: 2 }]);
     game.cleanupGame();
     assert.equal(game.teams, null);
 });

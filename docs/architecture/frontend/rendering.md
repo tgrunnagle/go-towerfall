@@ -192,12 +192,14 @@ step 3, before the overlays.
 5. Draw the match score - top centre
 6. Draw the banners of the room effects - top centre, below the match score
 7. Announce the lava - centre, in the upper half
-8. Draw the team-switch hint while the current player may switch teams (`drawTeamSwitchHint()`),
+8. Draw the team-switch hint while the current player may switch teams, during a round only when it is
+   dead (`drawTeamSwitchHint()`),
    then above it the pause hint for the game master (`drawPauseHint()`, see Pause under
    [GamePage](react-app.md#gamepage-pagesgamepagejs)) -
    bottom centre
 9. Draw the item vote whenever this client only watches (`isWatching()`: a spectator, or a player
-   that is dead), with votes only for a dead player - bottom centre
+   that is dead), with votes only for a dead player - bottom centre, above the
+   team-switch hint
 10. Draw training info overlay, then the kill feed below it - top-right
 11. Draw the countdown of a round - centre
 12. Draw the reticle at the pointer, over everything else

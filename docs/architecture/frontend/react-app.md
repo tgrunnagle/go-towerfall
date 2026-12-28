@@ -269,12 +269,14 @@ players of each team, one below the other.
 
 - **Everybody in the game** sees the players of Orange and of Blue by name, in join order, as the
   newest full update has them, so a switch with T or a move shows on every page with the full update
-  it sends.
+  it sends. One that waits for the next round shows as "Blue next round" at the player, which is
+  still listed on its team.
 - **The game master** sees a "Switch team" button at each player, itself and bots included
-  (accessible name "Switch team of <name>"), which sends the other team with `setPlayerTeam()`. As
+  (accessible name "Switch team of <name>"), which sends the other team than that of the next round with
+  `setPlayerTeam()`. As
   the buttons of the Bots section, it gives up the focus on a click, so Space dashes, is disabled
-  while its request runs, and shows the server's error on a refusal, such as "Teams change only
-  between rounds". It stays enabled while a round is played, and the server's 409 says why. The
+  while its request runs, and shows the server's error on a refusal, such as "A team cannot be
+  left empty". It works while a round is played too, for the next round. The
   buttons come and go with the role.
 
 ### GameWrapper ([components/GameWrapper.js](../../../frontend/src/components/GameWrapper.js))

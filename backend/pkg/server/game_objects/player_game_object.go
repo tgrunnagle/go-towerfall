@@ -37,6 +37,9 @@ type PlayerGameObject struct {
 	// otherwise (see CanHarm).
 	// It is atomic, and eventMutex does not guard it
 	team atomic.Int64
+	// nextTeam is the team the player goes to at the start of the next round, and NoTeam when it
+	// stays on its team (see QueueTeam). The room's simulation lock guards it
+	nextTeam int
 	// respawns says whether a death now leads to a respawn. With nil it always does
 	respawns func() bool
 	// held is the movement keys the player holds down
