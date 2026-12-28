@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import GameWrapper, { NO_ROOM_STATE } from '@/components/GameWrapper';
-import BotsPanel from '@/components/BotsPanel';
-import TeamsPanel from '@/components/TeamsPanel';
+import BotsTeamsDialog from '@/components/BotsTeamsDialog';
 import RoomSettingsDialog from '@/components/RoomSettingsDialog';
 import { getItems, getMaps, pauseMatch, resumeMatch } from '@/Api';
 
@@ -50,7 +49,10 @@ const GamePage = () => {
   const [roomPassword, setRoomPassword] = useState('');
   // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
   const [gameMaster, setGameMaster] = useState(null);
-  // The players of a match room with teams, as [{ playerId, name, team }], or null without teams
+  // Whether this person spectates, from the newest full update, or null before the first one
+  const [spectates, setSpectates] = useState(null);
+  // The players of a match room with teams, as [{ playerId, name, team, nextTeam? }]
+  // (see teamsOf in public/GameModule.js), or null without teams
   const [teams, setTeams] = useState(null);
   // The room's settings from the newest full update, those that wait for the next round and the
   // phase of its match, each null without one, as in a training room, while nothing waits and in
@@ -69,7 +71,9 @@ const GamePage = () => {
   const queryRoomId = queryParams.get('roomId');
   const queryPlayerId = queryParams.get('playerId');
   const queryPlayerToken = queryParams.get('playerToken');
+  // The role at the join, which counts only until the server says what it is now
   const queryIsSpectator = queryParams.get('isSpectator') === 'true';
+  const isSpectator = spectates ?? queryIsSpectator;
   const queryCanvasSizeX = parseInt(queryParams.get('canvasSizeX'), 10);
   const queryCanvasSizeY = parseInt(queryParams.get('canvasSizeY'), 10);
   // Training mode parameters
@@ -83,7 +87,7 @@ const GamePage = () => {
     if (!queryRoomId || !queryPlayerId || !queryPlayerToken || !queryCanvasSizeX || !queryCanvasSizeY) {
       navigate('/');
     }
-  }, [queryRoomId, queryPlayerId, queryPlayerToken, queryCanvasSizeX, queryCanvasSizeY, queryIsSpectator, navigate]);
+  }, [queryRoomId, queryPlayerId, queryPlayerToken, queryCanvasSizeX, queryCanvasSizeY, navigate]);
   
   // The kinds of items, for the window of settings
   useEffect(() => {
@@ -124,6 +128,7 @@ const GamePage = () => {
     setRoomPassword && setRoomPassword(null);
     setPlayerName && setPlayerName(null);
     setGameMaster(null);
+    setSpectates(null);
     setTeams(null);
     setSettingsOpen(false);
     navigate('/');
@@ -134,6 +139,8 @@ const GamePage = () => {
     return null; // Don't render anything if redirecting
   }
 
+  // A training room has no settings, and in it nobody switches between playing and spectating
+  const canSwitchRole = Boolean(roomState.settings);
   // The game master may rename the room, and the newest full update has the name it has now. A
   // training room has no settings, so the name of the rejoin stays
   const shownRoomName = roomState.settings?.roomName || roomName;
@@ -156,51 +163,45 @@ const GamePage = () => {
             <p>Game master: <strong>{gameMaster.isYou ? 'you' : gameMaster.name}</strong></p>
           )}
         </div>
-        {roomState.settings && (
-          <div className="room-settings">
+        <div className="room-buttons">
+          {roomState.settings && (
             <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
               Settings
             </button>
-            {roomState.pendingSettings && (
-              <p className="settings-pending" role="status">Settings change next round</p>
-            )}
-            {settingsOpen && (
-              <RoomSettingsDialog
-                roomId={queryRoomId}
-                playerToken={queryPlayerToken}
-                settings={roomState.settings}
-                pendingSettings={roomState.pendingSettings}
-                phase={roomState.phase}
-                isGameMaster={Boolean(gameMaster?.isYou)}
-                items={items}
-                itemsFailed={itemsFailed}
-                maps={maps}
-                onResume={() => handlePauseAction('resume')}
-                onClose={() => setSettingsOpen(false)}
-              />
-            )}
-          </div>
-        )}
-        <BotsPanel
-          roomId={queryRoomId}
-          playerToken={queryPlayerToken}
-          isGameMaster={Boolean(gameMaster?.isYou)}
-        />
-        {teams && (
-          <TeamsPanel
+          )}
+          <BotsTeamsDialog
             roomId={queryRoomId}
             playerToken={queryPlayerToken}
-            teams={teams}
             isGameMaster={Boolean(gameMaster?.isYou)}
+            teams={teams}
           />
-        )}
+          {roomState.settings && roomState.pendingSettings && (
+            <p className="settings-pending" role="status">Settings change next round</p>
+          )}
+          {roomState.settings && settingsOpen && (
+            <RoomSettingsDialog
+              roomId={queryRoomId}
+              playerToken={queryPlayerToken}
+              settings={roomState.settings}
+              pendingSettings={roomState.pendingSettings}
+              phase={roomState.phase}
+              isGameMaster={Boolean(gameMaster?.isYou)}
+              items={items}
+              itemsFailed={itemsFailed}
+              maps={maps}
+              onResume={() => handlePauseAction('resume')}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )}
+        </div>
       </div>
       
       <GameWrapper
         roomId={queryRoomId}
         playerId={queryPlayerId}
         playerToken={queryPlayerToken}
-        isSpectator={queryIsSpectator}
+        isSpectator={isSpectator}
+        canSwitchRole={canSwitchRole}
         canvasSizeX={queryCanvasSizeX}
         canvasSizeY={queryCanvasSizeY}
         setPlayerName={setPlayerName}
@@ -208,6 +209,7 @@ const GamePage = () => {
         setRoomCode={setRoomCode}
         setRoomPassword={setRoomPassword}
         setGameMaster={setGameMaster}
+        setIsSpectator={setSpectates}
         setTeams={setTeams}
         setRoomState={setRoomState}
         onPauseKey={handlePauseAction}
@@ -215,10 +217,10 @@ const GamePage = () => {
       />
       
       <div className="controls">
-        {!queryIsSpectator && (
+        {!isSpectator && (
           <p className="controller-hint">To play with an Xbox controller, press any button on it to connect it</p>
         )}
-        {!queryIsSpectator && (
+        {!isSpectator && (
           <details className="instructions">
             <summary>Controls</summary>
             <p><strong>A</strong> and <strong>D</strong> to move, <strong>W</strong> to jump, <strong>S</strong> to fall fast</p>
@@ -244,9 +246,10 @@ const GamePage = () => {
             <p>Take the giant item, a mushroom, and for 8 s you are twice as big, once there is room, and your hard landings throw the others on the ground up</p>
             <p>Take the present, and you hold a hot potato: in 6 s it explodes and kills you and everyone near. Touch another player to pass it on</p>
             <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
-            <p>In a match of two teams, press <strong>T</strong> to switch teams before a round, between rounds or while the game master pauses</p>
-            <p>The game master moves a player or a bot to the other team with <strong>Switch team</strong> in the Teams section, before a round, between rounds or during the pause</p>
+            <p>In a match of two teams, press <strong>T</strong> to switch teams. During a round the switch waits for the next one, and <strong>T</strong> again takes it back</p>
+            <p>The game master moves a player or a bot to the other team with <strong>Switch team</strong> in the <strong>Bots and teams</strong> window. During a round the move waits for the next one</p>
             <p>The game master presses <strong>O</strong> at the end of a match to change the settings before the next one, and <strong>O</strong> again to go on</p>
+            <p>Click <strong>Spectate</strong> to watch without playing, and <strong>Play</strong> to come back</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>
             <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>
@@ -256,9 +259,10 @@ const GamePage = () => {
             <p><strong>View</strong> switches teams, as <strong>T</strong> does</p>
           </details>
         )}
-        {queryIsSpectator && (
+        {isSpectator && (
           <div className="spectator-instructions">
             <p>You are spectating</p>
+            {canSwitchRole && <p>Click <strong>Play</strong> to join the game as a player</p>}
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             {queryTrainingMode && (
               <div className="training-mode-info">

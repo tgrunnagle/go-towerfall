@@ -21,6 +21,7 @@ from bot.training.registry import ModelMetadata, ModelRegistry
 from tests.unit.cli.session_runs import (
     N_STEPS,
     NUM_ENVS,
+    REMOVED_REWARD_OFF,
     ROLLOUT,
     create_run,
     fake_env_factory,
@@ -173,6 +174,43 @@ class TestRunSession:
 
         assert result.exit_code == 0, result.output
         assert saved_run(tracker, run).state == "completed"
+
+    @pytest.mark.parametrize("reward", [0.0, 0.05])
+    def test_run_from_before_the_pickup_reward_was_removed(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch, reward: float
+    ) -> None:
+        """#506: a stopped run whose record has the removed settings resumes
+        if the reward was off; otherwise the message says why not."""
+
+        def before_step(step: int) -> None:
+            if step == N_STEPS:
+                signal.raise_signal(signal.SIGINT)
+
+        use_fake_envs(monkeypatch, before_step)
+        run = RunSession(tracker, create_run(tracker).run_id).run()
+        run.config_snapshot |= {**REMOVED_REWARD_OFF, "arrow_pickup_reward": reward}
+        tracker.save_run(run)
+
+        use_fake_envs(monkeypatch)
+        result = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
+
+        output = " ".join(result.output.split())
+        if reward:
+            assert result.exit_code == 1
+            assert "trained with arrow_pickup_reward 0.05" in output
+            assert "has been removed" in output
+        else:
+            assert result.exit_code == 0, output
+            assert saved_run(tracker, run).state == "completed"
+
+    def test_queued_run_from_before_the_pickup_reward_was_removed(
+        self, tracker: RunTracker
+    ) -> None:
+        """#506: the trainer itself reads the record too."""
+        run = create_run(tracker)
+        run.config_snapshot |= REMOVED_REWARD_OFF
+        tracker.save_run(run)
+        assert RunSession(tracker, run.run_id).run().state == "completed"
 
     def test_stop_check_is_throttled(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch

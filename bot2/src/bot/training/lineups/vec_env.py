@@ -139,6 +139,11 @@ class LineupVecEnv(VecEnv):
         for connection in self._connections:
             connection.send(("snapshot", update))
 
+    def stop_imitating(self) -> None:
+        """Tell every worker to stop labelling steps for imitation."""
+        for connection in self._connections:
+            connection.send(("stop_imitating", None))
+
     def close(self) -> None:
         """Close every worker within CLOSE_TIMEOUT_SEC, killing any still running."""
         if self._closed:

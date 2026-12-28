@@ -15,16 +15,19 @@ import numpy as np
 import pytest
 import yaml
 
+from bot.config import NetworkConfig
 from bot.controls import CONTROL_DIMS
 from bot.gym import SteppedVecEnv, opponents
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.reward import RewardConfig
 from bot.models import RoomSettings, ScenarioSpec
+from bot.training.champion_pipeline import load_pipeline_config
 from bot.training.lineups import seats
 from bot.training.lineups.seats import PoolState, SeatChooser
 from bot.training.lineups.spec import (
     EntropySchedule,
     LearningRateSchedule,
+    LineupSpec,
     LineupSpecError,
     Rewards,
     TeamLineup,
@@ -33,9 +36,9 @@ from bot.training.lineups.spec import (
     lineup_label,
     load_spec,
     opponent_seats,
+    plays_kill_target,
     teammate_seats,
 )
-from bot.training.opponent_pool import FrozenPolicies
 from bot.training.registry import ModelRegistry
 from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
@@ -132,13 +135,28 @@ class TestLineupSpec:
             ({"stop_step": 20_000}, "stop_step", "exceeds planned_steps"),
             ({"unknown": 1}, "unknown", "Extra inputs are not permitted"),
             (
-                {"one_v_one_reward": {"arrow_pickup_reward_limit": 0}},
-                "one_v_one_reward.arrow_pickup_reward_limit",
+                {"one_v_one_reward": {"arrows_held_reward": -0.05}},
+                "one_v_one_reward.arrows_held_reward",
+                "greater than or equal to 0",
+            ),
+            (
+                {"free_for_all_reward": {"self_landing_penalty": 0.02}},
+                "free_for_all_reward.self_landing_penalty",
+                "less than or equal to 0",
+            ),
+            (
+                {"team_reward": {"self_landing_penalty": float("-inf")}},
+                "team_reward.self_landing_penalty",
+                "finite number",
+            ),
+            (
+                {"one_v_one_reward": {"arrows_held_cap": 0}},
+                "one_v_one_reward.arrows_held_cap",
                 "greater than or equal to 1",
             ),
             (
-                {"team_reward": {"arrow_pickup_reward_window_sec": 0}},
-                "team_reward.arrow_pickup_reward_window_sec",
+                {"team_reward": {"self_landing_radius_px": 0}},
+                "team_reward.self_landing_radius_px",
                 "greater than 0",
             ),
         ],
@@ -385,7 +403,7 @@ class TestLineupSpec:
         path = tmp_path / "spec.yaml"
         path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
         with pytest.raises(LineupSpecError) as error:
-            check_spec(load_spec(path).spec, registry, FrozenPolicies(registry, "cpu"))
+            check_spec(load_spec(path).spec, registry)
         message = str(error.value)
         assert "'ppo_gen_004'" in message
         assert "every 6 ticks" in message
@@ -430,12 +448,6 @@ class TestLineupSpec:
                 "lineups[0][1]",
                 "action dims [3, 2, 2, 3, 16], the learner [3, 2, 2, 2, 3, 16]",
             ),
-            (
-                {"lineups": [[["latest"], ["ppo_gen_001", "rule_based"]]]},
-                {},
-                "lineups[0][1]",
-                "activation ReLU, the learner Tanh",
-            ),
             ({"stop_step": 1000}, {}, "stop_step", "above the 1,000 steps"),
             ({}, {"stop_after": 0}, "stop_step", "above the 1,000 steps"),
             ({}, {"stop_after": 9001}, "stop_step", "at most planned_steps"),
@@ -455,7 +467,7 @@ class TestLineupSpec:
         path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
         spec = load_spec(path).spec
         with pytest.raises(LineupSpecError) as error:
-            check_spec(spec, registry, FrozenPolicies(registry, "cpu"), **options)
+            check_spec(spec, registry, **options)
         assert str(error.value).startswith(field)
         assert message in str(error.value)
 
@@ -463,7 +475,7 @@ class TestLineupSpec:
         path = tmp_path / "spec.yaml"
         path.write_text(yaml.safe_dump(spec_values()), encoding="utf-8")
         loaded = load_spec(path)
-        start = check_spec(loaded.spec, registry, FrozenPolicies(registry, "cpu"))
+        start = check_spec(loaded.spec, registry)
         assert start is not None
         assert start.model_id == "ppo_gen_000"
         assert loaded.name == "spec"
@@ -516,26 +528,24 @@ class TestLineupSpec:
 
     def test_new_network(self, tmp_path: Path) -> None:
         """AC1.1: a spec without init_model_id takes a network, and checks its
-        models against the current observation and the network's activation,
-        from step 0."""
+        models against the current observation, from step 0."""
         spec = load_spec(self._write(tmp_path, fresh_spec_values())).spec
         assert spec.init_model_id is None
         assert spec.network is not None
         assert spec.network.hidden_sizes == [64, 64]
         assert spec.network.activation == "tanh"
         registry = ModelRegistry(tmp_path / "registry")
-        policies = FrozenPolicies(registry, "cpu")
-        assert check_spec(spec, registry, policies) is None
+        assert check_spec(spec, registry) is None
         # From step 0: --stop-after counts from there.
-        assert check_spec(spec, registry, policies, stop_after=500) is None
+        assert check_spec(spec, registry, stop_after=500) is None
         with pytest.raises(LineupSpecError, match="above the 0 steps of a new network"):
-            check_spec(spec, registry, policies, stop_after=0)
+            check_spec(spec, registry, stop_after=0)
         # --init-model-id cannot stand in for a spec's new network.
         add_sb3_model(registry)
         with pytest.raises(LineupSpecError, match="^network: refused together"):
-            check_spec(spec, registry, policies, init_model_id="ppo_gen_000")
+            check_spec(spec, registry, init_model_id="ppo_gen_000")
 
-        # A model it names must fit the network: tanh, and the observation.
+        # A model it names must read the learner's observation.
         add_sb3_model(registry, env=FixedSpacesEnv(observation_size=100))
         named = load_spec(
             self._write(
@@ -544,18 +554,55 @@ class TestLineupSpec:
             )
         ).spec
         with pytest.raises(LineupSpecError, match=r"^lineups\[1\]\[0\]: .*observation"):
-            check_spec(named, registry, policies)
-        relu = load_spec(
-            self._write(
-                tmp_path,
-                fresh_spec_values(
-                    network={"hidden_sizes": [16], "activation": "relu"},
-                    lineups=[[["ppo_gen_000"]]],
-                ),
-            )
-        ).spec
-        with pytest.raises(LineupSpecError, match="activation Tanh, the learner ReLU"):
-            check_spec(relu, registry, policies)
+            check_spec(named, registry)
+
+    @pytest.mark.parametrize(
+        "network",
+        [
+            {"hidden_sizes": [16], "activation": "relu"},
+            {"kind": "slots", "hidden_sizes": [16], "activation": "relu"},
+        ],
+    )
+    def test_networks_may_differ(
+        self, tmp_path: Path, registry: ModelRegistry, network: dict[str, Any]
+    ) -> None:
+        """A run may mix kinds and activations: a learner of another network plays
+        tanh and relu models, in a seat and in an evaluation."""
+        models = ["ppo_gen_000", "ppo_gen_001"]
+        for values in (
+            fresh_spec_values(network=network, lineups=[[models]]),
+            spec_values(
+                lineups=[[models], self.TEAM_LINEUP],
+                extra_evaluations=[
+                    {
+                        "opponent": "ppo_gen_001",
+                        "num_opponents": 2,
+                        "teammate": "ppo_gen_001",
+                    }
+                ],
+            ),
+        ):
+            check_spec(load_spec(self._write(tmp_path, values)).spec, registry)
+
+    def test_network_base_spec(self) -> None:
+        """AC2.1 of #507: config/network_base.yaml trains a new 256 x 256 tanh network
+        for 20,000,000 decisions of 240 ms, with no gate."""
+        config = Path(__file__).resolve().parents[3] / "config"
+        spec = load_spec(config / "network_base.yaml").spec
+        assert spec.init_model_id is None
+        assert spec.network == NetworkConfig(hidden_sizes=[256, 256], activation="tanh")
+        assert spec.decision_ticks == 12
+        assert (spec.ppo.gamma, spec.ppo.gae_lambda) == (0.995, 0.975)
+        assert spec.learning_rate.start == 3.0e-4
+        assert spec.planned_steps == spec.stop_step == 20_000_000
+        assert spec.gate is None
+
+        # It trains with the rewards of the shipped bots
+        champion_0 = load_pipeline_config(config / "mechanics.yaml").challenger_spec(
+            "hard", 0, [], 0
+        )
+        for name in ("kill_target", "free_for_all_reward", "scenarios"):
+            assert getattr(spec, name) == getattr(champion_0, name)
 
     def test_stationary_seat(self, tmp_path: Path) -> None:
         """AC1.2: a stationary seat sends no events; [stationary, rule_based] is a
@@ -650,7 +697,7 @@ class TestLineupSpec:
             **spec.team_reward.model_dump(),
             "teammate_kill_reward": 0.0,
         } == spec.one_v_one_reward.model_dump()
-        check_spec(spec, registry, FrozenPolicies(registry, "cpu"))
+        check_spec(spec, registry)
 
         only_team_latest = load_spec(
             self._write(
@@ -672,13 +719,16 @@ class TestLineupSpec:
                 "teammate_kill_reward": 0.25,
             }
 
-    def test_pickup_rewards_reach_the_rooms_reward(self, tmp_path: Path) -> None:
-        """#461: a spec's pickup settings are `RewardConfig`'s, in any room kind."""
+    def test_item_and_arrow_rewards_reach_the_rooms_reward(
+        self, tmp_path: Path
+    ) -> None:
+        """#461, #506: a spec's item and arrow settings are `RewardConfig`'s, in any room kind."""
         settings = {
-            "arrow_pickup_reward": 0.05,
             "item_pickup_reward": 0.1,
-            "arrow_pickup_reward_limit": 2,
-            "arrow_pickup_reward_window_sec": 5.0,
+            "arrows_held_reward": 0.05,
+            "arrows_held_cap": 3,
+            "self_landing_penalty": -0.02,
+            "self_landing_radius_px": 40.0,
         }
         spec = load_spec(
             self._write(
@@ -765,6 +815,137 @@ class TestLineupSpec:
             )
         assert message in str(error.value)
 
+    KILL_TARGET_LINEUP = {"seats": [["latest"], ["pool"]], "kill_target": True}
+
+    def test_kill_target_lineup(self, tmp_path: Path) -> None:
+        """A lineup of seats written as a mapping plays to the spec's kill target if
+        it says so; its label names the format, and its seats count as any do."""
+        spec = load_spec(
+            self._write(
+                tmp_path,
+                spec_values(
+                    kill_target={},
+                    lineups=[
+                        self.KILL_TARGET_LINEUP,
+                        {"seats": [["ppo_gen_000"]]},
+                        [["rule_based"]],
+                    ],
+                    extra_evaluations=[],
+                ),
+            )
+        ).spec
+        assert [plays_kill_target(lineup) for lineup in spec.lineups] == [
+            True,
+            False,
+            False,
+        ]
+        assert spec.lineup_labels() == [
+            "first to 5: latest + pool",
+            "ppo_gen_000",
+            "rule_based",
+        ]
+        assert [opponent_seats(lineup) for lineup in spec.lineups] == [
+            [["latest"], ["pool"]],
+            [["ppo_gen_000"]],
+            [["rule_based"]],
+        ]
+        assert spec.uses_latest() and spec.uses_pool()
+        assert ("lineups[1].seats[0]", "ppo_gen_000") in spec.named_models()
+
+        target = spec.kill_target
+        assert target is not None
+        assert (target.kills, target.max_episode_steps) == (5, 1_500)
+        assert RewardConfig(**target.reward.model_dump()) == RewardConfig(
+            kill_reward=1.0,
+            death_penalty=-1.0,
+            win_reward=1.0,
+            timestep_penalty=-0.001,
+        )
+        partial = LineupSpec.model_validate(
+            spec_values(kill_target={"reward": {"kill_reward": 0.5}})
+        )
+        assert partial.kill_target is not None
+        assert partial.kill_target.reward.win_reward == 1.0
+
+    @pytest.mark.parametrize(
+        ("overrides", "message"),
+        [
+            pytest.param(
+                {"scenarios": {"sudden_death": "on"}},
+                "scenarios.sudden_death: on, but lineups[1] plays to a kill target",
+                id="scenarios-sudden-death",
+            ),
+            pytest.param(
+                {"sudden_death": True},
+                "sudden_death: on, but lineups[1] plays to a kill target",
+                id="fixed-sudden-death",
+            ),
+            pytest.param(
+                {
+                    "lineups": [
+                        [["latest"]],
+                        {
+                            "teammates": [["latest"]],
+                            "opponents": [["pool"], ["rule_based"]],
+                            "kill_target": True,
+                        },
+                    ]
+                },
+                "kill_target: a 2v2 lineup cannot play to a kill target",
+                id="team",
+            ),
+            pytest.param(
+                {"lineups": [{"seat": [["latest"]], "kill_target": True}]},
+                "seats: missing; a kill-target lineup is {seats: [seat, ...]",
+                id="misspelt-seats",
+            ),
+            pytest.param(
+                {"kill_target": None},
+                "lineups[1].kill_target: needs the spec's kill_target block",
+                id="no-block",
+            ),
+            pytest.param(
+                {"kill_target": {"kills": 0}}, "kill_target.kills", id="no-kills"
+            ),
+        ],
+    )
+    def test_kill_target_refusals(
+        self, tmp_path: Path, overrides: dict[str, Any], message: str
+    ) -> None:
+        """AC2.3: each is refused, naming the field."""
+        values = spec_values(
+            **{
+                "kill_target": {"kills": 5},
+                "lineups": [[["latest"]], self.KILL_TARGET_LINEUP],
+                **overrides,
+            }
+        )
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(self._write(tmp_path, values))
+        assert message in str(error.value)
+
+    def test_kill_target_scenarios_have_no_sudden_death(self) -> None:
+        """The kill-target rooms' scenarios are the spec's with sudden death off and
+        no lava delay, which would be refused; the other rooms keep both."""
+        spec = LineupSpec.model_validate(
+            spec_values(
+                kill_target={},
+                lineups=[self.KILL_TARGET_LINEUP, [["latest"]]],
+                scenarios={"maps": ["default"], "item_drops": "on"},
+                lava_delay_sec=5,
+                item_drop_interval_sec=3,
+            )
+        )
+        rooms, target_rooms = spec.scenario_settings, spec.kill_target_scenario_settings
+        assert rooms is not None and target_rooms is not None
+        assert (rooms.spec.sudden_death, rooms.lava_delay_sec) == ("either", 5)
+        assert (target_rooms.spec.sudden_death, target_rooms.lava_delay_sec) == (
+            "off",
+            None,
+        )
+        assert target_rooms.item_drop_interval_sec == 3
+        assert target_rooms.spec.maps == ["default"]
+
     def test_team_latest_needs_init_model_id(self, tmp_path: Path) -> None:
         with pytest.raises(LineupSpecError, match=r"lineups\[1\]\.teammates\[0\]"):
             load_spec(
@@ -800,17 +981,6 @@ class TestLineupSpec:
             load_spec(
                 self._write(tmp_path, fresh_spec_values(extra_evaluations=[extra]))
             )
-
-        relu = load_spec(
-            self._write(
-                tmp_path,
-                spec_values(extra_evaluations=[{**extra, "teammate": "ppo_gen_001"}]),
-            )
-        ).spec
-        with pytest.raises(LineupSpecError) as error:
-            check_spec(relu, registry, FrozenPolicies(registry, "cpu"))
-        assert str(error.value).startswith("extra_evaluations[0].teammate")
-        assert "activation ReLU" in str(error.value)
 
 
 class TestSeat:

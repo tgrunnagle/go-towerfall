@@ -234,16 +234,17 @@ class TestSteppedEnvFactory:
         ] * 2
         env.close()
 
-    async def test_pickup_rewards_reach_the_rooms_and_the_model(
+    async def test_item_and_arrow_rewards_reach_the_rooms_and_the_model(
         self, tmp_path: Path
     ) -> None:
         """AC2.4 of #461: through the config file, to the rooms' reward functions
         and the registered hyperparameters."""
         settings = {
-            "arrow_pickup_reward": 0.05,
             "item_pickup_reward": 0.1,
-            "arrow_pickup_reward_limit": 2,
-            "arrow_pickup_reward_window_sec": 5.0,
+            "arrows_held_reward": 0.05,
+            "arrows_held_cap": 3,
+            "self_landing_penalty": -0.02,
+            "self_landing_radius_px": 40.0,
         }
         config = make_config(tmp_path, **settings)
         config = OrchestratorConfig.from_dict(config.to_dict())

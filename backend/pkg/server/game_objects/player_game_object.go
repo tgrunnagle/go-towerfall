@@ -37,6 +37,9 @@ type PlayerGameObject struct {
 	// otherwise (see CanHarm).
 	// It is atomic, and eventMutex does not guard it
 	team atomic.Int64
+	// nextTeam is the team the player goes to at the start of the next round, and NoTeam when it
+	// stays on its team (see QueueTeam). The room's simulation lock guards it
+	nextTeam int
 	// respawns says whether a death now leads to a respawn. With nil it always does
 	respawns func() bool
 	// held is the movement keys the player holds down
@@ -765,7 +768,12 @@ func (p *PlayerGameObject) handleDeath() {
 		return
 	}
 
-	// Record a respawn deadline on the sim clock; a later tick respawns the player
+	p.setRespawnDeadline(respawnTime)
+}
+
+// setRespawnDeadline records a respawn deadline on the sim clock, respawnTime seconds from now; a
+// later tick respawns the player.
+func (p *PlayerGameObject) setRespawnDeadline(respawnTime float64) {
 	p.respawnDeadline = p.clock.Now().Add(time.Duration(respawnTime * float64(time.Second)))
 	p.respawnPending = true
 }
@@ -846,6 +854,13 @@ func (p *PlayerGameObject) SetRoomEffects(effects *RoomEffects) {
 // StartDead makes a new player dead, with no respawn: it waits for Reset.
 func (p *PlayerGameObject) StartDead() {
 	p.SetState(constants.StateDead, true)
+}
+
+// StartRespawning makes a new player dead and respawns it after its respawn time, as if it had just
+// died, but counts no death. Call it before the player gets events.
+func (p *PlayerGameObject) StartRespawning() {
+	p.SetState(constants.StateDead, true)
+	p.setRespawnDeadline(p.respawnTimeSec)
 }
 
 // RespawnPending reports whether the player is dead and waiting for its respawn deadline.

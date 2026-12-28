@@ -21,8 +21,8 @@
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go](../../../backend/pkg/server/server.go) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | The room's simulation: one event, reset, join, leave or state read at a time. Also its match, the pointer included, as the mode can change, its settings, its pending settings, its name and every other field of `GameRoom` whose comment says `simLock` guards it, such as `teams`, `itemDrops`, `nextRoundMap` and `updateSeq` |
-| Room | `LockObject` | [game_room.go](../../../backend/pkg/server/game_room.go) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](match-settings.md#game-master) |
+| Room | `simLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | The room's simulation: one event, reset, join, leave or state read at a time. Also its match, the pointer included, as the mode can change, its settings, its pending settings, its name and every other field of `GameRoom` whose comment says `simLock` guards it, such as `teams`, `itemDrops`, `nextRoundMap` and `updateSeq`. `IsSpectator` of a person in the room is written with both this lock and `LockObject` held, and read with either |
+| Room | `LockObject` | [game_room.go](../../../backend/pkg/server/game_room.go) | Player list and the connections of its players, the number of the last list of spectators, stats, kill count, episode and training start time, and the [game master](match-settings.md#game-master) |
 | Stepped room | `stepLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
 | Room spawn random | `lockedRand.mu` | [game_room.go](../../../backend/pkg/server/game_room.go) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Spectator throttling | `SpectatorThrottler.mu` | [game_room.go](../../../backend/pkg/server/game_room.go) | The time of the last spectator update |
@@ -42,7 +42,7 @@ goroutines, and these hold the lock from start to end:
   on the same arrow. In a match room the change of phase that follows a tick belongs to it, so a
   round ends once and no arrow outlives it.
 - A reset (`reset`), a join (`AddPlayer`) and a leave (`RemovePlayer`), with the win it may give in
-  a match. An item vote (`castItemVote`) too, and the game master's actions with their checks: a
+  a match. A [role switch](rooms.md#role-switch) (`setSpectator`) and an item vote (`castItemVote`) too, and the game master's actions with their checks: a
   change of settings (`changeSettings`), a pause (`pauseMatch`), a resume (`resumeMatch`), a team
   switch (`switchTeam`), a move (`movePlayerTeam`), and a reset in free play (`resetFreePlay`). An
   event is applied before a reset or after it, never
@@ -61,15 +61,18 @@ clock's time by then, so a late one does little.
 the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No
 connection is written to while it is held: an update is queued after its release, and each
 connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped
-reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`:
-`writeToRoomConnection` checks, holding both, that the connection is still in the room. So never
-write to a connection, or wait for its `WriteMutex`, while holding `serverLock`. `serverLock` comes
-before a room's `LockObject`: the cleanup asks a room whether it has people, and the server tells a
-room who has a connection, while holding it. So a holder of `LockObject` or `simLock` never waits
-for `serverLock`. `serverLock` also comes before the RoomManager's `roomLock`: the cleanup looks up
-and removes rooms while holding it (`removeInactiveRooms`), and `RemoveGameRoom` stops the room's
-tick loop and waits for it with both held. The holder of `roomLock` takes no other lock but the
-SIEM queue's (`onAdd` of `AddGameRoomBelowLimit`).
+reading holds up only itself, and a write that takes longer than 10 s closes the connection
+(`Connection.writeLocked()`, `WEBSOCKET_WRITE_TIMEOUT`). The deadline is for each write, and nothing
+limits how many wait for `WriteMutex`: the goroutines of a client that reads, but more slowly than
+its updates come, pile up until it disconnects. A connection's `WriteMutex` comes before
+`serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the
+room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`.
+`serverLock` comes before a room's `LockObject`: the cleanup asks a room whether it has people, and
+the server tells a room who has a connection, while holding it. So a holder of `LockObject` or
+`simLock` never waits for `serverLock`. `serverLock` also comes before the RoomManager's `roomLock`:
+the cleanup looks up and removes rooms while holding it (`removeInactiveRooms`), and
+`RemoveGameRoom` stops the room's tick loop and waits for it with both held. The holder of
+`roomLock` takes no other lock but the SIEM queue's (`onAdd` of `AddGameRoomBelowLimit`).
 
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of
 the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the

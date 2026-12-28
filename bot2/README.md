@@ -236,7 +236,8 @@ free-for-all) or a team lineup, `{teammates: [seat], opponents: [seat, seat]}`: 
 learner and its teammate against two opponents. Team lineups reward with `team_reward`,
 whose `teammate_kill_reward` (0.25 unless set) pays the learner for each of its
 teammate's kills, and an extra evaluation's `teammate` (with `num_opponents: 2`) plays
-its rooms 2v2, recorded as, for example, `rule_based x2 with latest`. Like self-play, it registers a snapshot, evaluated against
+its rooms 2v2, recorded as, for example, `rule_based x2 with latest`. A lineup written as
+`{seats: [seat, ...], kill_target: true}` plays to a kill target (see below). Like self-play, it registers a snapshot, evaluated against
 `rule_based`, its latest model and the spec's extra evaluations, at each multiple of the
 snapshot interval, and draws `latest` and `pool` seats from them. The game server needs
 `TRAINING_STEP_API_ENABLED=true`, which `task compose` sets; its port is the backend's.
@@ -264,10 +265,30 @@ seat is a 1v1 room; more seats make a free-for-all. `decision_steps` (default 1,
 12) sets how many of the rooms' 4-tick steps each decision of the learner spans; its
 snapshots record `4 × decision_steps` as `decision_ticks`, and every step count of the
 spec counts decisions. Each model a seat plays decides at its own interval. A spec that
-names a model the registry does not hold, one whose network does not fit the starting
-model, or one whose interval is not a multiple of 4 ticks, is refused with the field
+names a model the registry does not hold, one trained with another observation or other
+controls, or one whose interval is not a multiple of 4 ticks, is refused with the field
 named. `--init-model-id` starts from another registry model, such as a
 snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
+
+Episodes are one-life in a 1v1 lineup, and the last one standing wins a free-for-all or a
+2v2. In a **kill-target lineup** players respawn instead, and the first to a number of kills
+wins, or the leader at the step limit, so matches last long enough for items to matter. Mark
+the lineup, and set the block, whose defaults are these:
+
+```yaml
+kill_target:
+  kills: 5
+  max_episode_steps: 1500   # 120 s
+  reward: {kill_reward: 1.0, death_penalty: -1.0, win_reward: 1.0, timestep_penalty: -0.001}
+lineups:
+  - {seats: [[latest]], kill_target: true}           # 1v1, first to 5
+  - {seats: [[pool], [rule_based]], kill_target: true}  # free-for-all, first to 5
+  - [[rule_based]]                                   # one life
+```
+
+Its rooms have no sudden death: a scenario's `sudden_death: either` is off for them, and `on`
+is refused, and so is a 2v2 lineup with `kill_target`. The log names such a lineup
+`first to 5: latest`.
 
 A spec can start from a new network instead of a registry model: leave out
 `init_model_id` and give the network. The run then starts at step 0, with the PPO
@@ -280,6 +301,30 @@ network:
   hidden_sizes: [64, 64]
   activation: tanh      # tanh, relu or elu
 ```
+
+`network.kind` is `mlp` by default: the hidden layers read the whole observation. `slots` puts
+a **slot network** before them, which reads every player, arrow and item slot with one shared
+encoder per kind, and the map patches with a small convolution. It needs `relu`:
+
+```yaml
+network:
+  kind: slots
+  hidden_sizes: [256, 256]   # the layers after the encoders
+  activation: relu
+```
+
+`config/mechanics.yaml` trains the network above. `config/pipeline.yaml` trains an `mlp` with
+`[256, 256]` and `tanh` (`hidden_sizes` left out is `[64, 64]`). `slots` and an `mlp` with
+`[512, 512]` were compared with it in equal runs of three seeds and 20 million decisions. To replace
+it, a network had to win more one-life matches than it lost in every one of the 9 pairings of its
+three models with the three `[256, 256]` ones. `slots` did so in 5 (50.3% of all decisive matches)
+and `[512, 512]` in 6 (50.8%). Both did better in matches to 5 kills (55.1% and 54.8%) and against
+the rule-based bot, where `slots` was the best of the three.
+`config/network_base.yaml` is the spec to repeat the comparison with, and
+[reference/network_comparison/](reference/network_comparison/README.md) has its results, training
+curves and the `[256, 256]` and `slots` models, to measure a new run against.
+
+A run's models may have different kinds, sizes and activations: each plays with its own.
 
 A spec's `gate` runs the champion gate (see below) at each snapshot, in place of its
 evaluations. The snapshot is registered once its gate has finished, with the gate's
@@ -347,7 +392,10 @@ the process that took it, so after a resume they start again from 0.
 A game server steps at most 256 rooms. A run takes `rooms_per_worker` rooms for each
 lineup, and each snapshot evaluation opens `rooms_per_worker` more, so a spec's lineups
 times its rooms per worker, plus one more worker's rooms, must fit in 256: 14 lineups of
-16 rooms take 224 stepped rooms. A run that fills the server leaves no
+16 rooms take 224 stepped rooms. To use more cores, set `workers_per_lineup` in the spec,
+which multiplies the rooms, and start several game servers, giving `--url` once for each:
+the workers are shared between them, and the last also runs the evaluations. A run that
+does not fit is refused at the start. A run that fills the server leaves no
 rooms for `model evaluate`, so measure snapshots against a second game server while it
 trains. `checkpoints/` is gitignored, so a run's registry and checkpoints can live there.
 
@@ -408,7 +456,46 @@ seed: 0
 A full gate of champion 3 or later is about 4,700 episodes. Lower the episode counts for a
 quick look: the hazard switch cells, which count only the main cell's episodes on maps
 with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
-added, so raise the counts with them. See `docs/architecture/bot/evaluation-and-champions.md`, Evaluation, for every rule.
+added, so raise the counts with them. See `docs/architecture/bot/champion-gate.md` for every rule.
+
+With a `combinations` block, a model with previous champions is gated on every
+**combination** of 1 to n opponents (repeats included) from the last m of them, in place
+of every cell above but the rule-based one. Each cell needs the 95% Wilson lower bound of
+its win rate to reach the target for its number of opponents and for how many generations
+back its newest opponent is. Left out (the default), the cells above are played:
+
+```yaml
+combinations:
+  generations: 2             # m, at most 3
+  targets:                   # a row for each number of opponents, 1 to n (at most 3)
+    # g-1   g-2                and a column for each generation back
+    - [0.55, 0.56]           # 1v1, decisive win rate: 0.50 is even
+    - [0.38, 0.39]           # 2 opponents, a free-for-all: 0.33 is even
+    - [0.28, 0.29]           # 3 opponents, a free-for-all: 0.25 is even
+  team_targets: [0.55, 0.56] # optional, 2v2: decisive win rate, 0.50 is even
+  episodes: 448              # per combination
+```
+
+`team_targets` adds 2v2 cells: the gated model and a copy of itself against every pair from
+those generations. The team wins when both opponents are dead and one of its own lives.
+Such a gate has no per-map or hazard switch cell. The block above is 5,600 episodes (224,
+then 448 for each of 12 combinations); three opponents from three generations with 2v2 is
+about 11,400.
+
+With a `kill_target` block, the gate ends with 1v1 **kill-target matches**, in which players
+respawn and the first to a number of kills wins: against the rule-based bot if the block has
+a `rule_based` threshold, for champion 0 too, and against the newest previous champion, if
+there is one. Their scenarios are the gate's without sudden death. Left out (the default),
+there are no such cells:
+
+```yaml
+kill_target:
+  kills: 5
+  threshold: 0.55          # decisive win rate, 0.50 is even
+  episodes: 448
+  max_episode_steps: 1500  # 120 s; then the player with more kills wins
+```
+
 A lineup spec's `gate` runs it at each snapshot, and the champion pipeline below promotes
 the snapshots that pass.
 
@@ -419,8 +506,8 @@ The **champion pipeline** trains champion after champion for one difficulty per 
 **challenger run** is a lineup trainer run that stops at the first snapshot passing the
 champion gate; that snapshot is promoted into `<out>/champions/`, tagged with its
 difficulty and number, and the next run starts from it. Champion 0 of each difficulty
-starts from a new network, against a stationary player and the rule-based bots, and
-each later champion trains against its own snapshots, its lineage's newest three
+starts from a new network (unless `start_models` are set, see below), against the
+rule-based bots and, without `imitation`, a stationary player, and each later champion trains against its own snapshots, its lineage's newest three
 champions and its pool, so a **lineage** (the champions of one difficulty) plays only
 its own champions. A lineage ends `complete` after `champions_per_lineage` champions
 (5), `plateau` when a run spends `budget_decisions` (30,000,000) without a pass, or
@@ -446,18 +533,22 @@ uv run python scripts/train_pipeline.py config/pipeline.yaml --difficulty easy \
 ```
 
 The config's fields are documented in [config/pipeline.yaml](config/pipeline.yaml):
-the difficulties with their decision steps and optional gate overrides, the champions
-per lineage, the budget, the scenarios every run and gate draws, the gate's defaults,
+the recipe version (see below), the difficulties with their decision steps, optional gate overrides and start models, the
+champions per lineage, the budget, the scenarios every run and gate draws, the gate's defaults,
 and `challenger`, the lineup spec every run starts from without the fields the pipeline
 sets (its starting model, lineups, seed, gate, decision steps, planned and stop steps,
-and scenarios). Unknown keys and invalid values are refused, naming the field, before
+scenarios and recipe). With a `kill_target` block in `challenger`, a run plays its lineups to
+the kill target, except the previous champions' seat, the free-for-all with the most
+opponents and 2v2; with `combinations` in the gate too, a run after champion 0 has eight
+lineups, one of them one life against the rule-based bot, which fit in one server with one
+worker each and `rooms_per_worker` at most 30. Unknown keys and invalid values are refused, naming the field, before
 any room is created. The output directory holds:
 
 - `champions/`: the champions registry, every difficulty's, and each champion's gate
   report as `<difficulty>-<k>.json`. List them with
   `uv run python -m bot.cli model list --registry <out>/champions`; the `Champion`
   column shows each one's difficulty and number.
-- `<difficulty>/lineage.json`: the lineage's champions and end. Its current run is the
+- `<difficulty>/lineage.json`: the lineage's champions with their recipes, end and start models. Its current run is the
   challenger after its last champion.
 - `<difficulty>/pipeline.lock`: held while that difficulty's pipeline runs.
 - `<difficulty>/challenger-<k>/`: each run's checkpoints, `gates/` reports, `spec.yaml`
@@ -477,9 +568,87 @@ has its champion 0 (`complete` or `plateau`), 1 when it ended `failed`, 2 on an 
 the config, the arguments or `--out`, and 3 when stopped.
 
 A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up to about
-4,700 episodes at each snapshot. For a quick look, lower `champions_per_lineage`,
-`budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
+5,150 episodes with `pipeline.yaml` (more with `combinations`) at each snapshot. For a quick look, lower
+`champions_per_lineage`, `budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
 thresholds in a copy of the config.
+
+#### Training on the game's mechanics
+
+[config/mechanics.yaml](config/mechanics.yaml) trains the three shipped bots: one lineage that
+decides every 80 ms, whose champions 0, 1 and 2 are easy, medium and hard. Its gate has each
+beat the rule-based bot, in one life and first to 5 kills, and every combination of the
+champions before it. A run steps 720 rooms in 24 worker processes, so give it 4 game servers:
+
+```bash
+uv run python scripts/train_pipeline.py config/mechanics.yaml --difficulty hard \
+    --url http://localhost:<port 1> --url http://localhost:<port 2> \
+    --url http://localhost:<port 3> --url http://localhost:<port 4> \
+    --out checkpoints/mechanics
+```
+
+Champion 0 is a new network that starts with `imitation`: its rooms ask the rule-based bot
+what it would do in the learner's place, and for the first 6 million decisions the network
+learns only to do the same. Over the next 10 million the usual training takes over:
+
+```yaml
+imitation:
+  steps: 6000000
+  fade_steps: 10000000
+```
+
+Game servers started with `GOGC=800` in their environment step rooms faster, for some memory.
+
+Most of its matches are first to 5 kills with respawns, for up to 120 s, and an item drops
+every 3 s. The matches' `reward` pays for items picked up (`item_pickup_reward`) and for the
+first two arrows held (`arrows_held_reward`, `arrows_held_cap`; losing one takes it back), and
+charges time and each ordinary arrow of its own that lands beside it, nearer to it than to any
+opponent (`self_landing_penalty`, `self_landing_radius_px`), so neither stalling nor shooting at its own feet pays.
+[config/pipeline.yaml](config/pipeline.yaml) trains its difficulties on the same matches and
+rewards. The gate's rooms keep the server's 10 s between items, as live matches do.
+
+#### The recipe version
+
+The config's **recipe** is the settings that decide how its models are trained: the network,
+PPO settings, schedules, rewards, opponent sampling, scenarios and their episodes, item and
+lava settings, decision steps and episode limit. `recipe_version` numbers it, and every
+model a pipeline trains records that number and a fingerprint of the settings, which
+`model show` prints:
+
+```yaml
+recipe_version: 2   # required, an integer from 1
+```
+
+Raise it by one when any of those settings changes. A lineage refuses to go on, with exit
+code 2 and before any run starts, when a setting changed and the version did not (the error
+names each one with its old and new value), when the version is lower than the lineage's
+newest, and when it is higher while a run is unfinished: finish that run on the old config,
+or delete its `challenger-<k>/` to train that champion again. The next champion then records
+the new recipe. The gate, seed, budget, rooms per worker, snapshot and checkpoint intervals,
+evaluation settings and notes are not part of the recipe, so they can change under the same
+version.
+
+A lineage keeps its network whatever the version, so train another one in a new `--out`. A
+lineage from before recipe versions goes on: its champions, and the one of the run it was
+training, stay `unversioned`, and later ones record the recipe.
+
+#### Continuing from shipped models
+
+A difficulty's `start_models` list shipped models, oldest first, that begin its lineage as
+its first champions, so its first run trains the champion after them. They count towards
+`champions_per_lineage` and must decide at the difficulty's interval. Set the list when the
+lineage begins: a champion number the lineage already holds is not copied again, and a run
+whose list differs from the one its lineage began with is refused:
+
+```yaml
+difficulties:
+  - name: hard
+    decision_steps: 1
+    start_models: [ppo_gen_000, ppo_gen_001, ppo_gen_002]
+```
+
+A snapshot is gated each `snapshot_interval` on the same seeded games until one passes, so
+a pass favours a lucky snapshot. Measure a promoted champion again with `model gate` and
+another `seed` before relying on it.
 
 ### Balancing the difficulties
 
@@ -528,19 +697,44 @@ Acting on the report changes one difficulty at a time, then runs the evaluation 
 
 See `docs/architecture/bot/balance.md` for every rule.
 
+### Which inputs a model uses
+
+The **hiding test** plays a model 1v1 against an unmodified copy of itself while one group of
+its inputs is set to 0, and reports how far its decisive win rate falls below the row that
+hides nothing. A group the model relies on costs it matches:
+
+```bash
+uv run python -m bot.cli model hiding-test ppo_gen_002 --registry models \
+    --server http://localhost:<backend port> --report hiding.json
+```
+
+`--group items --group terrain` plays only those groups, beside `nothing`, which is always
+played. The groups are `items`, `powers`, `hazards`, `room_effects`, `mechanics` (those four
+together, and other players' `cloaked`), `arrows` and `terrain`. The default is 1,792 matches per group on every map and
+scenario, which shows a difference of about 3.3 points or more; a smaller one, and one in a
+mechanic that hardly came up (the second table), stays invisible. With seven groups about
+one table in three shows a difference by chance, so repeat a surprising row with another
+`--seed`. A one-life match often ends before the first item drops, so
+`--kill-target 5` plays matches with respawns to that many kills instead, without sudden
+death. It is a diagnostic: it records nothing, and no gate reads it. See
+`docs/architecture/bot/hiding-test.md` for the groups and every column.
+
 ### Shipping a model
 
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
 Service contains. Live bots can play only these in a deployment. Three ship, one per
-difficulty: three snapshots of one PPO run that decides every 240 ms (12 ticks), its
-generations 5, 9 and 12, registered here as `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`.
+difficulty: the champions 0, 1 and 2 of one lineage of
+[config/mechanics.yaml](config/mechanics.yaml), which decides every 80 ms (4 ticks),
+registered here as `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`.
 [models/difficulties.yaml](models/difficulties.yaml) has easy play `ppo_gen_000`, medium
-`ppo_gen_001` and hard `ppo_gen_002`. Each beats the rule-based bot, and a harder one by
-more: their decisive win rates against it, which each model's metadata records over 1,792
-episodes on every map and scenario, are 0.56, 0.67 and 0.76. The champion pipeline did not
-promote them: one run trained them, and a difficulty is a generation of it rather than a
-decision interval. Each was copied with its difficulty and champion 0 as tags, as a champion
-is, so that `bot model balance` and `bot model list` treat it as its difficulty's champion.
+`ppo_gen_001` and hard `ppo_gen_002`. Each passed the champion gate, whose results its
+metadata records: it beats the rule-based bot in one life and first to 5 kills, and every
+combination of the easier models. In a balance evaluation of 3,584 one-life matches a
+pairing, medium won 70% of its decided matches against easy, and hard 63% against medium and
+77% against easy, which is less than the 75%, 75% and 90% that evaluation aims for. A
+difficulty is here a champion of one lineage rather than a decision interval. Each was copied
+with its difficulty and champion 0 as tags, as the first champion of a difficulty is, so that
+`bot model balance` and `bot model list` treat it as its difficulty's champion.
 To add a model, copy it from the registry it was trained in, and commit the result in a PR
 of its own.
 
@@ -558,8 +752,8 @@ objects: it fails, naming the file, when a `model.zip` is an LFS pointer.
 `tests/unit/service/test_shipped_models.py` fails if a model in `models/` does not load or
 does not fit the live game, so replace or remove it after a change to the observation or
 the controls. It also checks that the difficulty map has each difficulty play a shipped
-model of that difficulty, and that the harder model's win rate against the rule-based bot
-is clearly higher, so a PR that changes a model or the map keeps the order. Two
+model of that difficulty, and that by their recorded gates each model beats the rule-based
+bot and every easier model, so a PR that changes a model or the map keeps the order. Two
 things to know before adding one:
 
 - Loading a model can run code from its file. Add only models trained by this project.
@@ -718,6 +912,7 @@ uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponen
 uv run python -m bot.cli model evaluate <id> --opponent <id-a>,<id-b>  # free-for-all against two different opponents
 uv run python -m bot.cli model gate <id> --previous <id-a>,<id-b> --config gate.yaml  # The champion gate: every cell, pass or fail (exit 0 or 1)
 uv run python -m bot.cli model gate <id> --config gate.yaml --report gate.json  # Champion 0's gate, its cells also written as JSON
+uv run python -m bot.cli model hiding-test <id> --registry models --report hiding.json  # Which inputs it uses: win rate against itself with one group of them hidden at a time
 uv run python -m bot.cli model balance --config config/balance.yaml --registry <champions>  # Easy, medium and hard champions against each other: verdicts and what to change (exit 0 when balanced)
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 uv run python -m bot.cli model copy <id> --registry <from> --to <registry>  # Copy a model to another registry

@@ -5,9 +5,8 @@ it replaces torch with a stub, and a test checks that the stub is what it gets.
 
 `fake_worker_env` builds a worker's environment on `FakeTrainingServer`, so the
 opponents the worker builds really play. It can record each episode's draw, the
-reward config its rooms score with and whether the real torch is loaded to files
-in a directory, and fail or stall on a
-chosen step.
+reward config its rooms score with, how its episodes end and whether the real torch
+is loaded to files in a directory, and fail or stall on a chosen step.
 """
 
 from __future__ import annotations
@@ -61,8 +60,10 @@ class _RecordingEnv:
         fail_at_step: int | None,
         stall_at_step: int | None = None,
         reward_config: Any = None,
+        termination_config: Any = None,
     ) -> None:
         self._env = env
+        self._termination_config = termination_config
         self._reward_config = reward_config
         self._index = index
         self._record_dir = record_dir
@@ -72,6 +73,10 @@ class _RecordingEnv:
         self.num_envs = env.num_envs
         for seat, opponent in enumerate(opponents):
             self._record_draws(seat, opponent)
+
+    def __getattr__(self, name: str) -> Any:
+        """The environment's own attributes, such as those the labels read."""
+        return getattr(self._env, name)
 
     def _write(self, name: str, entry: dict[str, Any]) -> None:
         if self._record_dir is None:
@@ -117,6 +122,7 @@ class _RecordingEnv:
         if self._steps == 1:
             self._write("torch", {"real_torch": real_torch_loaded()})
             self._write("settings", self._env.room_settings.model_dump())
+            self._write("episode_end", dataclasses.asdict(self._termination_config))
             if self._reward_config is not None:
                 self._write("reward", dataclasses.asdict(self._reward_config))
             scenarios = self._env.scenarios
@@ -179,7 +185,7 @@ def fake_worker_env(
         scenarios=spec.scenarios,
         scenario_episodes=spec.scenario_episodes,
     )
-    return _RecordingEnv(
+    recording = _RecordingEnv(
         env,
         spec.index,
         [*spec.opponents, *([] if spec.teammate is None else [spec.teammate])],
@@ -187,7 +193,13 @@ def fake_worker_env(
         fail_at_step if spec.index == fail_worker else None,
         stall_at_step if spec.index == stall_worker else None,
         spec.reward_config,
+        spec.termination_config,
     )
+    recording._write(
+        "worker",
+        {"url": spec.url, "seed": spec.seed, "opponents": len(spec.opponents)},
+    )
+    return recording
 
 
 def read_records(record_dir: Path, name: str) -> dict[int, list[dict[str, Any]]]:

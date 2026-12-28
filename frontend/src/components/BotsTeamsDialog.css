@@ -1,0 +1,98 @@
+/* Its frame is in FramedDialog.css */
+.bots-teams-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  text-align: left;
+}
+
+.bots-teams-dialog h2 {
+  margin-bottom: 0.75rem;
+  text-align: center;
+}
+
+.bots-teams-dialog h3 {
+  margin: 0 0 0.25rem;
+  color: #8c2f45;
+  font-family: var(--title-font);
+  font-size: 1.3rem;
+  font-weight: normal;
+}
+
+.bots-teams-dialog section {
+  margin-bottom: 1rem;
+}
+
+/* The bots, and the players of a team: one below the other, each with its button at the right */
+.members-list {
+  margin: 0 0 0.75rem;
+  padding: 0;
+  border: var(--art-px) solid #5f3a24;
+  list-style: none;
+}
+
+.members-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2.4rem;
+  padding: 0.15rem 0.5rem;
+}
+
+.members-list li + li {
+  border-top: var(--art-px) solid #c9a877;
+}
+
+.bots-teams-dialog .members-list strong {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.members-list .btn {
+  flex: none;
+  font-size: 0.95rem;
+}
+
+.bots-add {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.bots-add label {
+  margin: 0;
+}
+
+.bots-add select {
+  flex: 1;
+}
+
+.bots-add .btn {
+  flex: none;
+}
+
+/* Darker than the names of the teams on the canvas, to read on the parchment. In the hues of the
+   teams (Constants.TEAM_HUES in public/Constants.js) */
+.bots-teams-dialog .teams-title-1 {
+  color: hsl(28, 90%, 30%);
+}
+
+.bots-teams-dialog .teams-title-2 {
+  color: hsl(212, 90%, 32%);
+}
+
+.bots-teams-dialog .hint,
+.bots-teams-dialog .error {
+  margin: 0.25rem 0 0.5rem;
+  color: #5f3a24;
+  font-size: 1.1rem;
+}
+
+.bots-teams-dialog .error {
+  color: #8c2f45;
+}
+
+.bots-teams-actions {
+  display: flex;
+  justify-content: center;
+  margin: 0.5rem 0;
+}

@@ -2,17 +2,17 @@
 
 A spec names the run's starting model (a registry ID in the run's registry), or
 the network of a new one, its lineups (one worker process each, a list of seats,
-or a team lineup of one teammate seat and two opponent seats; see `seats`), the
-rooms per worker, the room settings (maps, items, hazards and lava; see
-`RoomSettings`) or the scenarios its rooms draw (see `bot.models.scenarios`), the
-learner's decision steps, the planned and stop steps, the seed, the learning-rate
-and entropy schedules, PPO settings, the 1v1, free-for-all and team rewards, the
-snapshot and checkpoint intervals, the evaluation episodes, extra evaluations
-(with a teammate, in 2v2 rooms), the champion gate its snapshots must pass, and
-notes.
+or a team lineup of one teammate seat and two opponent seats; see `seats`), which of
+them play to a kill target and that target, the rooms per worker, the room settings
+(maps, items, hazards and lava; see `RoomSettings`) or the scenarios its rooms draw
+(see `bot.models.scenarios`), the learner's decision steps, the planned and stop
+steps, the seed, the learning-rate and entropy schedules, PPO settings, the 1v1,
+free-for-all and team rewards, the snapshot and checkpoint intervals, the evaluation
+episodes, extra evaluations (with a teammate, in 2v2 rooms), the champion gate its
+snapshots must pass, the recipe its snapshots record, and notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
-the rest against the run's registry: the models it names, their networks, and the
+the rest against the run's registry: the models it names, their spaces, and the
 stop step against the starting model's steps.
 """
 
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -36,7 +35,9 @@ from pydantic import (
     model_validator,
 )
 
-from bot.config.ppo_config import ACTIVATIONS, NetworkConfig
+from bot.config.ppo_config import NetworkConfig
+from bot.gym.reward import DEFAULT_ARROWS_HELD_CAP, DEFAULT_SELF_LANDING_RADIUS_PX
+from bot.gym.termination import DEFAULT_KILL_TARGET, KILL_TARGET_MAX_EPISODE_STEPS
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, RoomSettings
 from bot.models.room_settings import ROOM_SETTING_FIELDS
 from bot.models.scenarios import (
@@ -55,6 +56,7 @@ from bot.training.lineups.seats import (
     PoolSampling,
     seat_rule_based,
 )
+from bot.training.registry.model_metadata import RecipeVersion, first_to_label
 
 if TYPE_CHECKING:
     from bot.training.registry import ModelMetadata, ModelRegistry
@@ -155,10 +157,13 @@ class Rewards(BaseModel):
     stomp_kill_reward: float | None = None
     win_reward: float = 0.0
     teammate_kill_reward: float = 0.0
-    arrow_pickup_reward: float = 0.0
     item_pickup_reward: float = 0.0
-    arrow_pickup_reward_limit: int = Field(1, ge=1)
-    arrow_pickup_reward_window_sec: float = Field(3.0, gt=0)
+    arrows_held_reward: float = Field(0.0, ge=0, allow_inf_nan=False)
+    arrows_held_cap: int = Field(DEFAULT_ARROWS_HELD_CAP, ge=1)
+    self_landing_penalty: float = Field(0.0, le=0, allow_inf_nan=False)
+    self_landing_radius_px: float = Field(
+        DEFAULT_SELF_LANDING_RADIUS_PX, gt=0, allow_inf_nan=False
+    )
 
 
 class TeamRewards(Rewards):
@@ -167,6 +172,32 @@ class TeamRewards(Rewards):
     also when it sets other fields."""
 
     teammate_kill_reward: float = 0.25
+
+
+class KillTargetRewards(Rewards):
+    """The reward of kill-target lineups: as `Rewards`, but winning the match earns
+    the learner as much as a kill unless the spec says otherwise, also when it sets
+    other fields."""
+
+    win_reward: float = 1.0
+
+
+class KillTargetSettings(BaseModel):
+    """How the lineups marked `kill_target` play: kill-target matches, in which
+    players respawn and the first to a number of kills wins.
+
+    Attributes:
+        kills: Kills that win a match
+        max_episode_steps: Server steps before a match is cut off, and the player
+            with the most kills wins
+        reward: The reward of these lineups' rooms, 1v1 or free-for-all
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kills: int = Field(DEFAULT_KILL_TARGET, ge=1)
+    max_episode_steps: int = Field(KILL_TARGET_MAX_EPISODE_STEPS, ge=1)
+    reward: KillTargetRewards = Field(default_factory=KillTargetRewards)
 
 
 class ExtraEvaluation(BaseModel):
@@ -244,22 +275,66 @@ class TeamLineup(BaseModel):
     teammates: list[Seat] = Field(default_factory=list)
     opponents: list[Seat]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _no_kill_target(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "kill_target" in value:
+            if not {"teammates", "opponents"} & value.keys():
+                raise ValueError(
+                    "seats: missing; a kill-target lineup is "
+                    "{seats: [seat, ...], kill_target: true}"
+                )
+            raise ValueError(
+                "kill_target: a 2v2 lineup cannot play to a kill target; its rooms "
+                "play until one team is out"
+            )
+        return value
+
+
+class SeatLineup(BaseModel):
+    """A lineup of opponent seats written as a mapping, which can say that its rooms
+    play to the spec's kill target.
+
+    Attributes:
+        seats: The opponent seats, as a lineup written as a list has them
+        kill_target: Whether its rooms play to the kill target of the spec's
+            `kill_target` block, rather than one life or last one standing
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    seats: list[Seat]
+    kill_target: bool = False
+
 
 def _lineup_kind(value: Any) -> str:
-    """Which form a lineup takes: a mapping is a team lineup, else seats."""
-    return "team" if isinstance(value, dict | TeamLineup) else "seats"
+    """Which form a lineup takes: a mapping with `seats`, any other mapping for a
+    team lineup, else a list of seats."""
+    if isinstance(value, SeatLineup) or (isinstance(value, dict) and "seats" in value):
+        return "seats_mapping"
+    return "team" if isinstance(value, dict | TeamLineup) else "list"
 
 
 Lineup = Annotated[
-    Annotated[list[Seat], Tag("seats")] | Annotated[TeamLineup, Tag("team")],
+    Annotated[list[Seat], Tag("list")]
+    | Annotated[SeatLineup, Tag("seats_mapping")]
+    | Annotated[TeamLineup, Tag("team")],
     Discriminator(_lineup_kind),
 ]
-"""A lineup: a list of seats (one is 1v1, more a free-for-all), or a team lineup."""
+"""A lineup: a list of seats (one is 1v1, more a free-for-all), the same as a mapping
+that can set a kill target, or a team lineup."""
 
 
 def opponent_seats(lineup: Lineup) -> list[Seat]:
     """A lineup's opponent seats, in order."""
-    return lineup.opponents if isinstance(lineup, TeamLineup) else lineup
+    if isinstance(lineup, TeamLineup):
+        return lineup.opponents
+    return lineup.seats if isinstance(lineup, SeatLineup) else lineup
+
+
+def plays_kill_target(lineup: Lineup) -> bool:
+    """Whether a lineup's rooms play to the spec's kill target."""
+    return isinstance(lineup, SeatLineup) and lineup.kill_target
 
 
 def teammate_seats(lineup: Lineup) -> list[Seat]:
@@ -268,8 +343,10 @@ def teammate_seats(lineup: Lineup) -> list[Seat]:
 
 
 def lineup_seats(lineup: Lineup) -> list[tuple[str, Seat]]:
-    """Every seat of a lineup with where it is in the lineup (`[j]`, or
+    """Every seat of a lineup with where it is in the lineup (`[j]`, `.seats[j]`, or
     `.opponents[j]` and `.teammates[j]`), the opponent seats first."""
+    if isinstance(lineup, SeatLineup):
+        return [(f".seats[{j}]", seat) for j, seat in enumerate(lineup.seats)]
     if not isinstance(lineup, TeamLineup):
         return [(f"[{j}]", seat) for j, seat in enumerate(lineup)]
     return [(f".opponents[{j}]", seat) for j, seat in enumerate(lineup.opponents)] + [
@@ -279,12 +356,40 @@ def lineup_seats(lineup: Lineup) -> list[tuple[str, Seat]]:
 
 def lineup_label(lineup: Lineup) -> str:
     """A lineup for display: its seats joined by `+`, each seat's entries by `/`;
-    a team lineup labelled `2v2`, its teammate seat after `with`."""
+    a team lineup labelled `2v2`, its teammate seat after `with`. It does not say
+    whether the lineup plays to a kill target: see `LineupSpec.lineup_labels`."""
     seats = " + ".join("/".join(seat) for seat in opponent_seats(lineup))
     if not isinstance(lineup, TeamLineup):
         return seats
     mates = " + ".join("/".join(seat) for seat in lineup.teammates)
     return f"2v2: {seats} with {mates}"
+
+
+class ImitationSettings(BaseModel):
+    """How long and how strongly a new learner imitates the rule-based bot.
+
+    Steps are counted from the learner's start, step 0.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    steps: int = Field(gt=0, description="Steps that learn from the labels alone")
+    fade_steps: int = Field(
+        gt=0, description="Steps after those over which the labels' weight falls to 0"
+    )
+    weight: float = Field(
+        1.0, gt=0, description="The labels' weight in the loss as PPO's loss starts"
+    )
+
+    @property
+    def end(self) -> int:
+        """The step from which the labels are not used."""
+        return self.steps + self.fade_steps
+
+    def weight_at(self, step: int) -> float:
+        """The labels' weight in the loss at a step."""
+        faded = max(step - self.steps, 0) / self.fade_steps
+        return self.weight * max(1.0 - faded, 0.0)
 
 
 class LineupSpec(RoomSettings):
@@ -297,6 +402,10 @@ class LineupSpec(RoomSettings):
     its episodes. `scenarios` is refused together with the fixed settings it
     replaces (`SCENARIO_REPLACES`); `item_kinds`, `item_drop_interval_sec` and
     `lava_delay_sec` apply to every scenario with items or sudden death.
+
+    The rooms of a lineup marked `kill_target` play kill-target matches, as the
+    `kill_target` block says. They have no sudden death, whose lava would kill every
+    respawning player: `either` is off for them, and `on` is refused.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -309,11 +418,19 @@ class LineupSpec(RoomSettings):
     )
     network: NetworkConfig | None = Field(
         None,
-        description="The new network's hidden sizes and activation, without "
+        description="The new network's kind, hidden sizes and activation, without "
         "init_model_id",
     )
+    imitation: ImitationSettings | None = Field(
+        None,
+        description="Start a new network by imitating the rule-based bot; needs a "
+        "run with no init_model_id",
+    )
     lineups: list[Lineup] = Field(
-        min_length=1, description="One worker process each: its rooms' seats"
+        min_length=1, description="The seats of each lineup's rooms"
+    )
+    workers_per_lineup: int = Field(
+        1, ge=1, description="Worker processes each lineup's rooms are split over"
     )
     rooms_per_worker: int = Field(16, ge=1, description="Rooms each worker steps")
     decision_steps: int = Field(
@@ -337,6 +454,11 @@ class LineupSpec(RoomSettings):
     team_reward: TeamRewards = Field(
         default_factory=TeamRewards, description="The team lineups' reward"
     )
+    kill_target: KillTargetSettings | None = Field(
+        None,
+        description="The kill target, step limit and reward of the lineups marked "
+        "kill_target",
+    )
     max_episode_steps: int = Field(750, ge=1, description="Steps before a draw")
     snapshot_interval: int = Field(1_000_000, ge=1)
     checkpoint_interval: int = Field(2_000_000, ge=1)
@@ -356,6 +478,11 @@ class LineupSpec(RoomSettings):
     )
     gate: LineupGate | None = Field(
         None, description="The champion gate each snapshot must pass, if any"
+    )
+    recipe: RecipeVersion | None = Field(
+        None,
+        description="The recipe version and fingerprint its snapshots record, which "
+        "the champion pipeline sets; None for a run without one",
     )
 
     @model_validator(mode="after")
@@ -391,7 +518,7 @@ class LineupSpec(RoomSettings):
                         f"{TEAM_SIZE - 1} teammate seat and {TEAM_SIZE} opponent "
                         f"seats, got {shape[0]} and {shape[1]}"
                     )
-            elif not lineup:
+            elif not opponent_seats(lineup):
                 raise ValueError(f"lineups[{i}]: a lineup needs at least one seat")
             for where, seat in lineup_seats(lineup):
                 if not seat:
@@ -402,6 +529,8 @@ class LineupSpec(RoomSettings):
                     seat_rule_based(seat)
                 except ValueError as e:
                     raise ValueError(f"lineups[{i}]{where}: {e}") from e
+            if plays_kill_target(lineup):
+                self._check_kill_target_lineup(f"lineups[{i}]")
         for k, extra in enumerate(self.extra_evaluations):
             if extra.teammate is not None and extra.num_opponents != TEAM_SIZE:
                 raise ValueError(
@@ -415,12 +544,36 @@ class LineupSpec(RoomSettings):
                 f"{self.decision_ticks} ticks, above the {MAX_TICKS_PER_STEP} "
                 "(1 s) a model can record"
             )
+        if self.imitation is not None and self.init_model_id is not None:
+            raise ValueError(
+                "imitation is how a new network starts: leave it out of a run with "
+                "init_model_id"
+            )
         if self.stop_step > self.planned_steps:
             raise ValueError(
                 f"stop_step: {self.stop_step:,} exceeds planned_steps "
                 f"{self.planned_steps:,}"
             )
         return self
+
+    def _check_kill_target_lineup(self, lineup: str) -> None:
+        """Refuse a kill-target lineup without the block, or with sudden death on."""
+        if self.kill_target is None:
+            raise ValueError(
+                f"{lineup}.kill_target: needs the spec's kill_target block, such as "
+                f"kill_target: {{kills: {DEFAULT_KILL_TARGET}}}"
+            )
+        if self.scenarios is None:
+            field, on = "sudden_death", self.sudden_death
+        else:
+            field = "scenarios.sudden_death"
+            on = self.scenarios.sudden_death == "on"
+        if on:
+            raise ValueError(
+                f"{field}: on, but {lineup} plays to a kill target, whose rooms have "
+                "no lava: it stays until the reset and would kill every respawning "
+                "player"
+            )
 
     @model_validator(mode="after")
     def _check_start(self) -> LineupSpec:
@@ -495,6 +648,18 @@ class LineupSpec(RoomSettings):
         )
 
     @property
+    def kill_target_scenario_settings(self) -> ScenarioSettings | None:
+        """What a kill-target lineup's rooms draw their scenarios from: the spec's,
+        without sudden death and its lava delay, or None without scenarios."""
+        if self.scenarios is None:
+            return None
+        return ScenarioSettings(
+            spec=self.scenarios.without_sudden_death(),
+            item_kinds=self.item_kinds,
+            item_drop_interval_sec=self.item_drop_interval_sec,
+        )
+
+    @property
     def decision_ticks(self) -> int:
         """The learner's decision interval in 20 ms ticks, as its snapshots record it.
 
@@ -532,6 +697,16 @@ class LineupSpec(RoomSettings):
                 for k, model_id in enumerate(self.gate.previous)
             )
         return named
+
+    def lineup_labels(self) -> list[str]:
+        """Each lineup for display (`lineup_label`), a kill-target one after its
+        format, such as `first to 5: pool`."""
+        return [
+            f"{first_to_label(self.kill_target.kills)}: {lineup_label(lineup)}"
+            if self.kill_target is not None and plays_kill_target(lineup)
+            else lineup_label(lineup)
+            for lineup in self.lineups
+        ]
 
     def seats(self) -> list[Seat]:
         """Every seat of every lineup, teammate seats included."""
@@ -593,7 +768,6 @@ def load_spec(path: str | Path, name: str | None = None) -> SpecFile:
 def check_spec(
     spec: LineupSpec,
     registry: ModelRegistry,
-    load_policy: Callable[[str], Any],
     *,
     init_model_id: str | None = None,
     stop_after: int | None = None,
@@ -602,18 +776,17 @@ def check_spec(
     metadata, or None for a new network.
 
     Every model the spec names must be in the registry, an SB3 model with the
-    learner's observation size, action dims and activation, whose decision
-    interval is a whole number of the rooms' steps (the default ticks per step),
-    since it may play a seat or an evaluation, and of the gate's steps for a
-    previous champion. The learner's are the starting model's, or for a new
-    network the current observation's and controls' and the network's
-    activation. The stop step must be above the starting model's steps (0 for a
-    new network) and at most the planned steps.
+    learner's observation size and action dims, whose decision interval
+    is a whole number of the rooms' steps (the default ticks per step), since it may
+    play a seat or an evaluation, and of the gate's steps for a previous champion.
+    Its network's kind, sizes and activation may differ from the learner's. The
+    learner's spaces are the starting model's, or for a new network the current
+    observation's and controls'. The stop step must be above the starting model's
+    steps (0 for a new network) and at most the planned steps.
 
     Args:
         spec: The spec
         registry: The run's registry
-        load_policy: The SB3 policy of a registry model, such as `FrozenPolicies`
         init_model_id: The starting model, if not the spec's
         stop_after: Steps to train from the starting model's steps, in place of
             the spec's stop step
@@ -658,7 +831,7 @@ def check_spec(
                 error = DecisionIntervalError(model_id, decision_ticks, ticks_per_step)
                 raise LineupSpecError(f"{field}: {error}")
 
-    learner = _learner(spec, init_model_id, metadata, load_policy)
+    learner = _learner(spec, init_model_id, metadata)
     for field, model_id in others:
         architecture = metadata[model_id].architecture
         if architecture.observation_size != learner.observation_size:
@@ -671,12 +844,6 @@ def check_spec(
             raise LineupSpecError(
                 f"{field}: model {model_id!r} has action dims "
                 f"{architecture.action_dims}, the learner {learner.action_dims}"
-            )
-        activation = _activation(load_policy(model_id))
-        if activation != learner.activation:
-            raise LineupSpecError(
-                f"{field}: model {model_id!r} has activation {activation}, the "
-                f"learner {learner.activation}"
             )
 
     steps = learner.start_steps
@@ -691,13 +858,11 @@ def check_spec(
 
 @dataclass(frozen=True)
 class _Learner:
-    """What `check_spec` holds every model to: the learner's spaces, activation
-    and start."""
+    """What `check_spec` holds every model to: the learner's spaces and start."""
 
     start: ModelMetadata | None
     observation_size: int
     action_dims: list[int] | None
-    activation: str
     start_steps: int
     name: str
 
@@ -706,7 +871,6 @@ def _learner(
     spec: LineupSpec,
     init_model_id: str | None,
     metadata: dict[str, ModelMetadata],
-    load_policy: Callable[[str], Any],
 ) -> _Learner:
     """The learner of a run: its starting model's, or a new network's of the
     current observation and controls."""
@@ -716,7 +880,6 @@ def _learner(
             start=start,
             observation_size=start.architecture.observation_size,
             action_dims=start.architecture.action_dims,
-            activation=_activation(load_policy(init_model_id)),
             start_steps=start.training_metrics.total_timesteps,
             name=init_model_id,
         )
@@ -730,13 +893,6 @@ def _learner(
         start=None,
         observation_size=EgocentricObservationConfig().total_size,
         action_dims=list(CONTROL_DIMS),
-        activation=ACTIVATIONS[spec.network.activation].__name__,
         start_steps=0,
         name="a new network",
     )
-
-
-def _activation(policy: Any) -> str:
-    """The name of an SB3 policy's activation class."""
-    activation = getattr(policy, "activation_fn", None)
-    return getattr(activation, "__name__", str(activation))

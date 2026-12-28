@@ -5,7 +5,7 @@
 >
 > **Code**: [`bot2/`](../../../bot2/)
 >
-> **Related**: [Gym environment, reward and termination](gym.md), [Training orchestration, self-play
+> **Related**: [Gym environment and reward](gym.md), [Training orchestration, self-play
 > and opponents](training.md), [Lineup trainer](lineups.md), [Architecture index](../README.md)
 
 Python-based reinforcement learning framework for training TowerFall bots using PPO (Proximal Policy
@@ -33,6 +33,7 @@ versioning.
 bot2/src/bot/
 ├── atomic_file.py          # Whole-file replace and read, for files processes share
 ├── controls.py             # Controls and the control mapping (training and live bots)
+├── slot_network.py         # SlotExtractor: the encoders of the slot network
 ├── geometry.py             # Displacement in a room whose edges wrap (bots and observation)
 ├── teams.py                # Teammates and enemy arrows (bots and observation)
 ├── bots/                   # Bot implementations (rule-based, trained)
@@ -50,6 +51,7 @@ bot2/src/bot/
 │   └── scenarios.py        # MAP_TYPES, ScenarioSpec, ScenarioDeck: the scenarios rooms switch between
 ├── observation/            # State-to-observation conversion
 │   ├── egocentric.py       # EgocentricObservationBuilder: the observation
+│   ├── input_groups.py     # The groups of inputs the hiding test hides
 │   ├── map_encoder.py      # MapEncoder: blocks to an occupancy grid
 │   └── normalizer.py       # NormalizationConstants: the observation's scales
 ├── service/                # The Bot Service: live bots, over an HTTP API
@@ -61,6 +63,8 @@ bot2/src/bot/
     ├── policy_rollout.py   # run_policy_episodes: evaluation episodes, win rates
     ├── champion_gate.py    # ChampionGate: the gate a champion must pass
     ├── champion_pipeline.py # ChampionPipeline: lineages of champions
+    ├── recipe.py           # The settings that train a lineage's models, and their fingerprint
+    ├── hiding_test.py      # HidingTest: which inputs a model uses
     ├── balance.py          # BalanceEvaluation: the difficulties' champions against each other
     ├── lineups/            # The lineup trainer: lineup specs, worker processes, snapshots
     ├── metrics/            # Logging infrastructure
@@ -76,12 +80,15 @@ bot2/scripts/
 
 ## Learner (Stable-Baselines3)
 
-Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value MLPs over the
-egocentric observation, a `MultiDiscrete` action distribution over the controls, GAE with time-limit
-bootstrapping (from `infos[i]["TimeLimit.truncated"]` and `terminal_observation`), and clipped
-policy updates. `PPOConfig` (see [Configuration](cli-and-config.md#configuration-config)) supplies every hyperparameter. Two slow-marked tests
-in [test_sb3_learning.py](../../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns
-(`task bot2:test:unit:slow`). There is no in-repo network or trainer.
+Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value networks, which
+read the egocentric observation directly (`mlp`) or through encoders of its slots (`slots`, see
+[network kinds](training.md#network-kinds-slot_networkpy)), a `MultiDiscrete` action distribution
+over the controls, GAE with time-limit bootstrapping (from `infos[i]["TimeLimit.truncated"]` and
+`terminal_observation`), and clipped policy updates. `PPOConfig` (see
+[Configuration](cli-and-config.md#configuration-config)) supplies every hyperparameter. Two
+slow-marked tests in [test_sb3_learning.py](../../../bot2/tests/unit/test_sb3_learning.py) fail
+unless it learns (`task bot2:test:unit:slow`). The PPO algorithm is Stable-Baselines3's; of the
+networks, only the slot encoders (`slot_network.py`) are in this repository.
 
 ---
 
@@ -171,9 +178,12 @@ train_pipeline.py pipeline.yaml --difficulty <d> --url <its own server> --out <d
 load_pipeline_config() → every difficulty's specs built and validated
 <d> not listed, <dir>/pipeline.json or <dir>/STOP there → exit 2
     ↓
-hold <dir>/<d>/pipeline.lock; until the lineage ends:
+hold <dir>/<d>/pipeline.lock
+the config's recipe or network does not fit the lineage's (see Champion Pipeline) → exit 2
+    ↓
+until the lineage ends:
     <dir>/<d>/challenger-<k>/: registry/ ← copy_model(the lineage's champions)
-                               spec.yaml ← the template, lineups, gate
+                               spec.yaml ← the template, lineups, gate, recipe
     LineupTrainer.run() (new network for k = 0, else from champion k-1)
         passed → register_copy() into <dir>/champions/ (shared, under its lock)
                  with difficulty and champion k
@@ -206,16 +216,16 @@ hold <dir>/<d>/pipeline.lock; until the lineage ends:
 | GAE lambda | 0.95 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | Clip range (ε) | 0.2 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | Num environments | 4 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
-| Episode termination (training and evaluation) | One life in 1v1 (first death on either side); last one standing in free-for-alls | [termination.py](../../../bot2/src/bot/gym/termination.py) |
+| Episode termination (training and evaluation) | One life in 1v1 (first death on either side); last one standing in free-for-alls; a lineup, a gate cell or a hiding test can play to a [kill target](termination.md#termination-gymterminationpy) | [termination.py](../../../bot2/src/bot/gym/termination.py) |
 | Room settings | The `default` map, no item drops, no sudden death, every hazard on; room i plays `map_types[i % len(map_types)]` | [room_settings.py](../../../bot2/src/bot/models/room_settings.py) |
 | Scenarios | Every map, every switch `either`; a room takes a new card every `scenario_episodes` 20 of its episodes | [scenarios.py](../../../bot2/src/bot/models/scenarios.py) |
 | Self-play snapshot interval | 500,000 env steps | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | Self-play opponents | latest 50%, earlier 30%, rule-based 20% | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | Opponent stage | `stationary` | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | Evaluation episodes | 100 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
-| Lineup spec network | None: the starting model's; without `init_model_id`, `network` is required (`NetworkConfig`, default 64 × 64 tanh) | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
+| Lineup spec network | None: the starting model's; without `init_model_id`, `network` is required (`NetworkConfig`, default a 64 × 64 tanh `mlp`) | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
 | Lineup spec gate | None: snapshots are evaluated, not gated | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
-| Pipeline difficulties | easy 6 decision steps (480 ms), medium 3 (240 ms), hard 1 (80 ms); one per run | [pipeline.yaml](../../../bot2/config/pipeline.yaml) |
+| Pipeline difficulties | easy 6 decision steps (480 ms), medium 3 (240 ms), hard 1 (80 ms); one per run. `mechanics.yaml` has hard alone, at 1 | [pipeline.yaml](../../../bot2/config/pipeline.yaml), [mechanics.yaml](../../../bot2/config/mechanics.yaml) |
 | Champions per lineage | 5 | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) |
 | Challenger budget | 30,000,000 decisions past the run's starting model, where its schedules end | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) |
 | Balance targets | medium-easy 0.75, hard-medium 0.75, hard-easy 0.90, each ± 0.05; 3,584 episodes per pairing, half from each side (`bot model balance`) | [balance.py](../../../bot2/src/bot/training/balance.py), [balance.yaml](../../../bot2/config/balance.yaml) |
@@ -280,7 +290,7 @@ raised.
 |-----------|------------------|
 | New reward function | Implement `RewardFunction` Protocol in [gym/reward.py](../../../bot2/src/bot/gym/reward.py) |
 | New opponent type | Implement the `Opponent` Protocol in [gym/opponents.py](../../../bot2/src/bot/gym/opponents.py) and pass it to `SteppedVecEnv` |
-| New observation features | Add a name to a feature list and its value in `EgocentricObservationBuilder` in [observation/egocentric.py](../../../bot2/src/bot/observation/egocentric.py) |
+| New observation features | Add a name to a feature list and its value in `EgocentricObservationBuilder` in [observation/egocentric.py](../../../bot2/src/bot/observation/egocentric.py), and place it in an [input group](hiding-test.md) or `ALWAYS_VISIBLE` in [observation/input_groups.py](../../../bot2/src/bot/observation/input_groups.py) |
 | New termination condition | Modify `TerminationTracker` in [gym/termination.py](../../../bot2/src/bot/gym/termination.py) |
 | New metrics writer | Subclass the `MetricsWriter` ABC in [training/metrics/writers/](../../../bot2/src/bot/training/metrics/writers/) |
 | New CLI command | Add to appropriate module in [cli/commands/](../../../bot2/src/bot/cli/commands/) |

@@ -193,14 +193,17 @@ on in the lines below, without the wins. When a team has won, `match.winnerTeam`
 line below says "Orange wins the round" or "Blue wins the match" (`TEAM_NAMES`). An award is in the
 colour of its player's team.
 
-**Switching teams.** While the current player may switch teams, a hint at the bottom centre
-([Hint.js](../../../frontend/public/Hint.js)) says
-"Press T or View to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier
+**Switching teams.** While the current player may switch teams, T, in either case and without a modifier
 or a repeat, or the View button of an Xbox controller (standard mapping index 8, `Gamepad.js`),
 sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../../frontend/public/TeamSwitch.js)
-decides as the server does: in a match with teams, outside the rounds (`waiting`, `countdown`,
-`round_over`, `match_over`, `paused`), and not for the last player of its team once a match is on.
-The server sends a full update with the new team, which recolours the player. There is no on-screen
+decides as the server does: in a match with teams, and not for the last player of its team in the
+next round once a match is on. The server sends a full update with the new team, which recolours the
+player. During a round the switch waits for the next one: the player's entry in `match.scores` gets
+`nextTeam`, the last line of the score says "You join Blue next round" to that player only, and T
+takes it back. A hint at the bottom centre ([Hint.js](../../../frontend/public/Hint.js)) says what T
+does (`teamSwitchHint()`): "Press T or View to switch teams", with "next round" during a round, or
+"Press T or View to stay on your team". During a round only a dead player sees it, below the item
+vote, since it would cover the floor. There is no on-screen
 button for the player's own switch; the game master's moves are buttons of the Teams section (see
 [TeamsPanel](react-app.md#teamspanel-componentsteamspaneljs)). The controls on the game page list T
 and View.

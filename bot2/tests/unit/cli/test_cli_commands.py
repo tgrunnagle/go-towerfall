@@ -1146,6 +1146,7 @@ class TestTrainResumeRun:
         assert metadata.hyperparameters["core"]["learning_rate"] == 1e-4
         assert metadata.hyperparameters["core"]["n_steps"] == 64
         assert metadata.hyperparameters["network"] == {
+            "kind": "mlp",
             "hidden_sizes": [64, 64],
             "activation": "tanh",
             "ortho_init": True,

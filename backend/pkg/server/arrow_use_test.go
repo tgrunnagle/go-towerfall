@@ -7,7 +7,7 @@ import (
 	"go-ws-server/pkg/server/game_objects"
 )
 
-// The middle of the default map, clear of its blocks and of every spawn location.
+// The middle of the flat test map, clear of its blocks and of every spawn location.
 const openX, openY = 400.0, 200.0
 
 // joinAt adds a player to the room and puts it at (x, y).

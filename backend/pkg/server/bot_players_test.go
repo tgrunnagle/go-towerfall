@@ -24,11 +24,16 @@ func joinBot(t *testing.T, s *Server, created CreateGameHTTPResponse) JoinGameHT
 	return joined
 }
 
-// makeInactive sets the last activity of a room to longer ago than the cleanup allows.
+// makeInactive sets the last activity of a room to longer ago than ROOM_INACTIVE_TIMEOUT.
 func makeInactive(s *Server, room *GameRoom) time.Time {
+	return ageLastActivity(s, room, ROOM_INACTIVE_TIMEOUT+time.Minute)
+}
+
+// ageLastActivity sets the last activity of a room to the time given ago, and returns it.
+func ageLastActivity(s *Server, room *GameRoom, ago time.Duration) time.Time {
 	s.serverLock.Lock()
 	defer s.serverLock.Unlock()
-	s.lastActivity[room.ID] = time.Now().Add(-ROOM_INACTIVE_TIMEOUT - time.Minute)
+	s.lastActivity[room.ID] = time.Now().Add(-ago)
 	return s.lastActivity[room.ID]
 }
 
@@ -190,6 +195,59 @@ func TestCleanup_OnlyBots_RoomRemoved(t *testing.T) {
 	}
 }
 
+// AC1.1 and AC1.3 of #497: a connected person keeps a room open for 4 hours without any activity,
+// unless it is a training room, and bots do not.
+func TestCleanup_ConnectedPerson_RoomStays(t *testing.T) {
+	t.Parallel()
+	match := CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default", RoundsToWin: 3}
+	training := CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default", TrainingMode: true}
+	tests := []struct {
+		name string
+		req  CreateGameHTTPRequest
+		bots int
+		// spectator is whether the one connected person is a spectator, and not the creator
+		spectator bool
+		// timeout is how long the room may go without activity
+		timeout time.Duration
+	}{
+		{name: "spectator of bots in free play", req: freePlayRequest, bots: 2, spectator: true, timeout: 4 * time.Hour},
+		{name: "spectator of bots in a match", req: match, bots: 2, spectator: true, timeout: 4 * time.Hour},
+		{name: "idle player", req: freePlayRequest, timeout: 4 * time.Hour},
+		{name: "spectator of a training room", req: training, spectator: true, timeout: 10 * time.Minute},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := newSIEMTest(t)
+			created, room := st.create(tt.req)
+			for range tt.bots {
+				bot := joinBot(t, st.server, created)
+				st.connect(room, bot.PlayerID, bot.PlayerToken)
+			}
+			if tt.spectator {
+				watcher := joinRoom(t, st.server, created, "watcher", true)
+				st.connect(room, watcher.PlayerID, watcher.PlayerToken)
+			} else {
+				st.connect(room, created.PlayerID, created.PlayerToken)
+			}
+
+			// Playing bots are no activity, so only the test moves the time of the last one
+			ageLastActivity(st.server, room, tt.timeout-time.Minute)
+			st.server.cleanupInactiveRooms()
+			if !roomExists(st.server, room) {
+				t.Fatalf("the room was removed after less than %v without activity", tt.timeout)
+			}
+			st.take()
+			ageLastActivity(st.server, room, tt.timeout+time.Minute)
+			st.server.cleanupInactiveRooms()
+			if roomExists(st.server, room) {
+				t.Fatalf("the room is still there after more than %v without activity", tt.timeout)
+			}
+			st.assertEvents(t, siemEvent{"towerfall.room.removed", map[string]any{"room.id": room.ID, "room.mode": roomModeAttribute(room).Value.AsString(), "reason": "inactive"}})
+		})
+	}
+}
+
 // A person who closes the page stays a player of the room, so they can rejoin. Once no person
 // has been connected for ROOM_UNATTENDED_TIMEOUT the room goes, whether bots play on in it or
 // not, unless its client may drive it over HTTP alone.
@@ -224,6 +282,14 @@ func TestCleanup_Unattended_RoomRemoved(t *testing.T) {
 			creator := st.connect(room, created.PlayerID, created.PlayerToken)
 			joined := joinRoom(t, st.server, created, "watcher", true)
 			spectator := st.connect(room, joined.PlayerID, joined.PlayerToken)
+			// The people have done nothing for longer than a room without them may be inactive
+			if !tt.req.TrainingMode {
+				makeInactive(st.server, room)
+				st.server.cleanupInactiveRooms()
+				if !roomExists(st.server, room) {
+					t.Fatal("the room was removed while people were connected")
+				}
+			}
 			want := 2
 			for _, left := range []struct {
 				client *playerClient
@@ -243,6 +309,9 @@ func TestCleanup_Unattended_RoomRemoved(t *testing.T) {
 			}
 
 			ageLastPersonConnected(st.server, room)
+			if got := botConnections(st.server, room); got != tt.bots {
+				t.Fatalf("%d bots are connected, want %d", got, tt.bots)
+			}
 			st.take()
 			st.server.cleanupInactiveRooms()
 			if got := roomExists(st.server, room); got != tt.stays {
@@ -305,11 +374,20 @@ func lastPersonConnectedOf(s *Server, room *GameRoom) time.Time {
 
 // personConnections counts the connections of people to a room.
 func personConnections(s *Server, room *GameRoom) int {
+	return countConnections(s, room, false)
+}
+
+// botConnections counts the connections of bot players to a room.
+func botConnections(s *Server, room *GameRoom) int {
+	return countConnections(s, room, true)
+}
+
+func countConnections(s *Server, room *GameRoom, ofBots bool) int {
 	s.serverLock.Lock()
 	defer s.serverLock.Unlock()
 	n := 0
 	for _, conn := range s.connectionsByRoom[room.ID] {
-		if !conn.isBot {
+		if conn.isBot == ofBots {
 			n++
 		}
 	}

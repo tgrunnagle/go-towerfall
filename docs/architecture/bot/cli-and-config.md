@@ -18,7 +18,7 @@
 | Reference | Description |
 |-----------|-------------|
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `PPOCoreConfig` - Algorithm parameters |
-| [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
+| [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `NetworkConfig` - `MlpPolicy` kind (`mlp` or `slots`), hidden sizes, activation, orthogonal init; `policy_kwargs()` |
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `TrainingConfig` - Device, advantage normalization, target KL |
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `PPOConfig` - Complete config with YAML support |
 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
@@ -30,8 +30,9 @@ that starts from a new network, and its learner takes `PPOConfig`'s defaults for
 the spec leaves out.
 
 `bot2/config/` also holds the YAML files the scripts and the CLI read: `training.yaml` and
-`curriculum.yaml`, `pipeline.yaml`, the [champion
-pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s config, and
+`curriculum.yaml`, `pipeline.yaml` and `mechanics.yaml`, the [champion
+pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s configs,
+`network_base.yaml`, the [lineup spec](lineups.md) that networks are compared with in equal runs, and
 `balance.yaml`, the [balance evaluation](balance.md)'s config, which `bot model balance --config`
 reads.
 
@@ -63,7 +64,7 @@ OrchestratorConfig
 | [main.py](../../../bot2/src/bot/cli/main.py) | Main Typer application entry point |
 | [commands/train.py](../../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop, running, list) |
 | [commands/curriculum.py](../../../bot2/src/bot/cli/commands/curriculum.py) | `train curriculum` commands (start, resume, status) |
-| [commands/model.py](../../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, gate, balance, copy, export, delete); `balance` runs the [balance evaluation](balance.md) (`bot.training.balance`) |
+| [commands/model.py](../../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, gate, hiding-test, balance, copy, export, delete); `hiding-test` runs the [hiding test](hiding-test.md) (`bot.training.hiding_test`) and `balance` the [balance evaluation](balance.md) (`bot.training.balance`) |
 | [commands/config.py](../../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show, diff) |
 | [dashboard/cli.py](../../../bot2/src/bot/dashboard/cli.py) | `dashboard` commands (generate, summary, compare), see [Dashboard](#dashboard-dashboard) |
 | [utils/](../../../bot2/src/bot/cli/utils/) | `output.py` and `progress.py`, the commands' tables, messages and progress display |

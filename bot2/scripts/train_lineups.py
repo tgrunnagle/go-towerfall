@@ -39,7 +39,13 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("spec", type=Path, help="The lineup spec (YAML)")
-    parser.add_argument("--url", required=True, help="Game server's base URL")
+    parser.add_argument(
+        "--url",
+        required=True,
+        action="append",
+        help="Game server's base URL; repeat it to share the workers over several "
+        "servers, each of which holds at most 256 rooms",
+    )
     parser.add_argument(
         "--registry",
         type=Path,

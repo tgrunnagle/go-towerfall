@@ -42,7 +42,7 @@ safe. Renaming or removing one is not.
 | `towerfall.server.started` | none | The server starts. Rooms of the process before it are gone |
 | `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created. `room.map` is the map it was created on: no other event carries a map, and none is sent when map rotation or the game master changes the map, or the game master switches the mode |
 | `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `unattended`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
-| `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
+| `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. `role` is the one at the join: a rejoin sends nothing, and neither does a [role switch](rooms.md#role-switch) |
 | `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, its connection moves to another player, or a [bot player](bot-api.md#bot-players) has no connection left. A person that loses its connection sends nothing |
 | `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id`. A room sends at most 120 within any minute, also across resets, and further deaths only count in the stats |
 | `towerfall.match.won` | `room.id`, `player.id`, `rounds`, `team` with teams | A match is won, also because the others left. `rounds` is how many were played. In a room with [teams](matches.md#matches) it is sent once, with `team`, the team that won, and `player.id` is the member of it that joined first |
@@ -124,9 +124,9 @@ is.
 | `access` | 20 | 20 a minute | Each denied access event |
 
 Besides, at most 10 rooms that one client created exist at once (`open_rooms`), training and stepped
-rooms included. A rate alone would not do: one message every 10 minutes keeps a room alive, so a
-client could collect every room the server has. A room password has 36^4 values, so trying half of
-them for one room takes a client about 27 days.
+rooms included. A rate alone would not do: an open connection and one message every 4 hours keep a
+room alive, so a client could collect every room the server has. A room password has 36^4 values, so
+trying half of them for one room takes a client about 27 days.
 
 **Finding the client:** `RATE_LIMIT_PROXY_HOPS` is a whole number from 0 to 5, and any other value
 stops the server at the start. With 0 the client is the address of the connection. With `n` it is

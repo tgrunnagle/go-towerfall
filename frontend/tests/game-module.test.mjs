@@ -41,9 +41,9 @@ test('the newest full update says who the game master is, and other updates leav
     const { default: game } = await import('../public/GameModule.js');
     const shown = [];
     game.options.onGameMasterChange = (gameMaster) => shown.push(gameMaster);
-    const update = (seq, fullUpdate, gameMasterId) => ({
+    const update = (seq, fullUpdate, gameMasterId, gameMasterName = gameMasterId) => ({
         type: 'GameState',
-        payload: { seq, fullUpdate, gameMasterId, objectStates: statesById(playerState('p1'), playerState('p2')) },
+        payload: { seq, fullUpdate, gameMasterId, gameMasterName, objectStates: statesById(playerState('p1'), playerState('p2')) },
     });
     const shownAfter = (message) => {
         game.handleMessage({ data: JSON.stringify(message) });
@@ -58,16 +58,84 @@ test('the newest full update says who the game master is, and other updates leav
     // A full update older than the last one applied may be out of date
     assert.deepEqual(shownAfter(update(2, true, 'p1')), { id: 'p2', name: 'p2', isYou: true });
     assert.equal(shownAfter(update(4, true)), null);
+    // A spectator has no player state, so its name is only in the update itself
+    assert.deepEqual(shownAfter(update(5, true, 'watcher', 'Carol')), { id: 'watcher', name: 'Carol', isYou: false });
     // The page heard of each change once
     assert.deepEqual(shown, [
         { id: 'p1', name: 'p1', isYou: false },
         { id: 'p2', name: 'p2', isYou: true },
         null,
+        { id: 'watcher', name: 'Carol', isYou: false },
     ]);
 
-    shownAfter(update(5, true, 'p1'));
+    shownAfter(update(6, true, 'p1'));
     game.cleanupGame();
     assert.equal(game.gameMaster, null);
+});
+
+test('the newest full update says whether this person spectates', async (t) => {
+    installFakeBrowser();
+    t.mock.method(console, 'log', () => {});
+    const { default: game } = await import('../public/GameModule.js');
+    const heard = [];
+    game.options.onSpectatorChange = (isSpectator) => heard.push(isSpectator);
+    // p2 is the person at this page
+    const roleAfter = (seq, fullUpdate, ...ids) => {
+        const objectStates = statesById(...ids.map(id => playerState(id)));
+        game.handleMessage({ data: JSON.stringify({ type: 'GameState', payload: { seq, fullUpdate, objectStates } }) });
+        return game.isSpectator;
+    };
+    const rejoin = () => game.handleMessage({ data: JSON.stringify(rejoined(true)) });
+
+    rejoin();
+    assert.equal(game.isSpectator, null, 'unknown before the first full update');
+    assert.equal(roleAfter(1, false, 'p1'), null, 'an update that is not full does not say');
+    assert.equal(roleAfter(2, true, 'p1', 'p2'), false);
+    assert.equal(roleAfter(3, false, 'p1'), false, 'an update that is not full leaves out who did not change');
+    assert.equal(roleAfter(5, true, 'p1'), true);
+    assert.equal(roleAfter(4, true, 'p1', 'p2'), true, 'a full update older than the last one');
+    assert.equal(roleAfter(6, true, 'p1', 'p2'), false);
+    assert.equal(roleAfter(5, true, 'p1'), false, 'a full update older than the last one');
+
+    // After a lost connection the order starts over, and the role stays until a full update names it
+    rejoin();
+    assert.equal(game.isSpectator, false);
+    assert.equal(roleAfter(1, true, 'p1'), true);
+    rejoin();
+    assert.equal(game.isSpectator, true);
+    assert.equal(roleAfter(1, true, 'p1', 'p2'), false);
+    // The page heard of each change once
+    assert.deepEqual(heard, [false, true, false, true, false]);
+
+    game.cleanupGame();
+    assert.equal(game.isSpectator, null, 'leaving forgets it');
+});
+
+test('a switch of the role asks for the other one, and the item vote of a new spectator goes', async (t) => {
+    installFakeBrowser();
+    t.mock.method(console, 'log', () => {});
+    const { default: game } = await import('../public/GameModule.js');
+    const sent = [];
+    t.mock.method(game, 'sendMessage', (type, payload) => sent.push({ type, payload }));
+    const { itemVote } = game.gameStateManager;
+    const update = (seq, ...ids) => game.handleMessage({ data: JSON.stringify(gameState(seq, ...ids)) });
+
+    game.handleMessage({ data: JSON.stringify(rejoined(true)) });
+    game.switchRole();
+    assert.deepEqual(sent, [], 'nothing before the role is known');
+
+    update(1, 'p1', 'p2');
+    itemVote.choose('bomb');
+    game.switchRole();
+    assert.equal(itemVote.chosen, 'bomb');
+    update(2, 'p1');
+    assert.equal(itemVote.chosen, null);
+    game.switchRole();
+    assert.deepEqual(sent, [
+        { type: 'SetSpectator', payload: { isSpectator: true } },
+        { type: 'SetSpectator', payload: { isSpectator: false } },
+    ]);
+    game.cleanupGame();
 });
 
 test('the newest full update says who is on which team, and none in a room without teams', async (t) => {
@@ -104,7 +172,9 @@ test('the newest full update says who is on which team, and none in a room witho
     assert.equal(teamsAfter(update(7, true, undefined)), null);
     assert.deepEqual(shown, [first, moved, null, [{ playerId: 'p1', name: 'P1', team: 1 }], null]);
 
-    teamsAfter(update(8, true, match(score('p1', 1))));
+    // With the team of one whose switch waits for the next round
+    assert.deepEqual(teamsAfter(update(8, true, match({ ...score('p1', 1), nextTeam: 2 }))),
+        [{ playerId: 'p1', name: 'P1', team: 1, nextTeam: 2 }]);
     game.cleanupGame();
     assert.equal(game.teams, null);
 });

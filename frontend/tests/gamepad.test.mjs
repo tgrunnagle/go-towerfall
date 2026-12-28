@@ -216,5 +216,5 @@ test('View switches teams while the player may, as T does', async (t) => {
     assert.deepEqual(press(MENU), [], 'Menu stays free');
 
     manager.handleGameStateUpdate(teamMatch('playing'));
-    assert.deepEqual(press(VIEW), [], 'not while a round is played');
+    assert.deepEqual(press(VIEW), [{ type: 'SwitchTeam', payload: {} }], 'also while a round is played, for the next one');
 });

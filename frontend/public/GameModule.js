@@ -16,6 +16,7 @@ const defaultOptions = () => {
     onConnectionChange: null,
     onGameInfoChange: null,
     onGameMasterChange: null,
+    onSpectatorChange: null,
     onTeamsChange: null,
     onRoomStateChange: null,
     onPauseKey: null,
@@ -30,11 +31,12 @@ const RECONNECT_DELAY_MS = 2000;
 // The room state of no room: no settings, none that wait, no match
 const NO_ROOM_STATE = Object.freeze({ settings: null, pendingSettings: null, phase: null });
 
-// The players of a match with teams, as [{ playerId, name, team }] in join order, or null in a
-// room without teams: free play, and a match whose scores have no team
+// The players of a match with teams, as [{ playerId, name, team, nextTeam }] in join order,
+// where nextTeam is the other team for one that goes there at the next round, or null in a room
+// without teams: free play, and a match whose scores have no team
 const teamsOf = (match) => {
   const scores = (match?.scores ?? []).filter(({ team }) => team);
-  return scores.length > 0 ? scores.map(({ playerId, name, team }) => ({ playerId, name, team })) : null;
+  return scores.length > 0 ? scores.map(({ playerId, name, team, nextTeam }) => ({ playerId, name, team, ...(nextTeam && { nextTeam }) })) : null;
 };
 
 // What can hold a key down. The server holds one state per key, whichever device it is from
@@ -76,8 +78,10 @@ class Game {
     this.roomInfo = null;
     // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
     this.gameMaster = null;
+    // Whether this person spectates, from the newest full update, or null before the first one
+    this.isSpectator = null;
     // The players of a match room with teams, from the scores of the newest full update, as
-    // [{ playerId, name, team }] in join order, or null in a room without teams
+    // [{ playerId, name, team, nextTeam? }] in join order, or null in a room without teams
     this.teams = null;
     // The room's settings from the newest full update, those that wait for the next round and the
     // phase of its match, as { settings, pendingSettings, phase }, each null without one, as in a
@@ -168,6 +172,10 @@ class Game {
       this.options.onGameMasterChange = callbacks.onGameMasterChange;
       this.options.onGameMasterChange(this.gameMaster);
     }
+    if (callbacks.onSpectatorChange) {
+      this.options.onSpectatorChange = callbacks.onSpectatorChange;
+      this.options.onSpectatorChange(this.isSpectator);
+    }
     if (callbacks.onTeamsChange) {
       this.options.onTeamsChange = callbacks.onTeamsChange;
       this.options.onTeamsChange(this.teams);
@@ -237,6 +245,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.setGameMaster(null);
+    this.setIsSpectator(null);
     this.setTeams(null);
     this.setRoomState(NO_ROOM_STATE);
     this.keysPressed.clear();
@@ -426,13 +435,14 @@ class Game {
 
   handleGameStateUpdate(payload) {
     const previousMatch = this.gameStateManager.match;
-    // Only a full update says who the game master is, and one older than the last full update
-    // applied may be out of date
-    const namesGameMaster = payload.fullUpdate && !(payload.seq < this.gameStateManager.fullUpdateSeq);
+    // Only a full update says who the game master is and holds every player, and one older than the
+    // last full update applied may be out of date
+    const isNewestFullUpdate = payload.fullUpdate && !(payload.seq < this.gameStateManager.fullUpdateSeq);
     this.gameStateManager.handleGameStateUpdate(payload);
-    if (namesGameMaster) {
+    if (isNewestFullUpdate) {
       const id = payload.gameMasterId;
-      this.setGameMaster(id ? { id, name: payload.objectStates?.[id]?.name ?? '', isYou: id === this.playerInfo?.playerId } : null);
+      this.setGameMaster(id ? { id, name: payload.gameMasterName ?? '', isYou: id === this.playerInfo?.playerId } : null);
+      this.setIsSpectator(!(this.playerInfo?.playerId in (payload.objectStates ?? {})));
       this.setTeams(teamsOf(payload.match));
     }
     if (isRoundStart(previousMatch, this.gameStateManager.match)) this.resendMoveKeys();
@@ -466,6 +476,22 @@ class Game {
     if (same) return;
     this.gameMaster = gameMaster;
     if (this.options.onGameMasterChange) this.options.onGameMasterChange(gameMaster);
+  }
+
+  // Sets whether this person spectates, and tells the page if that changed
+  setIsSpectator(isSpectator) {
+    if (isSpectator === this.isSpectator) return;
+    this.isSpectator = isSpectator;
+    // The server has dropped the item vote of a player who spectates now
+    if (isSpectator) this.gameStateManager.itemVote.choose(null);
+    if (this.options.onSpectatorChange) this.options.onSpectatorChange(isSpectator);
+  }
+
+  // Asks the server to make a spectator of this player, or a player of this spectator. The next full
+  // update shows the new role
+  switchRole() {
+    if (this.isSpectator === null) return;
+    this.sendMessage('SetSpectator', { isSpectator: !this.isSpectator });
   }
 
   handleSpectatorsUpdate(payload) {
@@ -567,7 +593,8 @@ class Game {
     if (action && this.options.onPauseKey) this.options.onPauseKey(action);
   }
 
-  // Switches the current player to the other team, if it may now: with T or the controller's View
+  // Switches the current player to the other team, if it may, at once or during a round at the
+  // next one: with T or the controller's View
   switchTeam() {
     if (this.gameStateManager.canSwitchTeam()) this.sendMessage('SwitchTeam', {});
   }

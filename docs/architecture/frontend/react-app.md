@@ -142,7 +142,7 @@ Container component that extracts URL parameters and renders GameWrapper.
 **URL query parameters** (read with `useLocation()` in `GamePage`):
 - `roomId`, `playerId`, `playerToken` - Session identifiers (required)
 - `canvasSizeX`, `canvasSizeY` - Canvas dimensions (required)
-- `roomCode`, `isSpectator` - Optional
+- `roomCode`, `isSpectator` - Optional. `isSpectator` is the role shown until the first full update
 - Training mode: `trainingMode`, `tickMultiplier`, `maxGameDurationSec`, `maxKills`
 
 Redirects to `/` with `navigate('/')` if required parameters missing.
@@ -153,12 +153,12 @@ name of the rejoin. Below it the page shows "Player Name", "Room Code" and "Pass
 set, from `onGameInfoChange`, so from the `RejoinGameResponse`.
 
 Above the game the page shows "Game master: <name>" for the room's [game
-master](../backend/match-settings.md#game-master), the player who may manage its bots, and "Game
-master: you" to the game master itself. With none it shows nothing. `GameModule` takes it from the
-newest full update (`gameMasterId`, with the name from that player's state in the same update) and
-passes each change to the page through `onGameMasterChange`, as it passes the room's name through
-`onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it
-as it is.
+master](../backend/match-settings.md#game-master), the player or spectator who may manage its bots,
+and "Game master: you" to the game master itself. With none it shows nothing. `GameModule` takes it
+from the newest full update (`gameMasterId` and `gameMasterName`: a spectator has no player state to
+take the name from) and passes each change to the page through `onGameMasterChange`, as it passes
+the room's name through `onGameInfoChange`. An update that is not full, or a full one older than the
+last applied, leaves it as it is.
 
 **Settings.** In a room with settings (not a training room) the page shows a "Settings" button,
 which opens the "Advanced options" window of the create form
@@ -186,7 +186,7 @@ with the server's error and the draft. **Cancel** and Escape close it and drop t
 master can change every setting at any time: during the rounds of a match (`countdown` to
 `match_over`) the window says "A change applies next round; the room name changes at once", and
 while settings wait it says "These settings wait for the next round". While settings wait, every
-player's page says "Settings change next round" under the Settings button, until the full update of
+player's page says "Settings change next round" beside the Settings button, until the full update of
 the next round. The name it can change at any time, a round included; it takes at most 64
 characters, and with it empty or only spaces OK is disabled and a hint says "The room needs a name".
 The keys typed into the field are not the game's (see `handleKeyDown()` in GameModule.js). Everyone else sees the
@@ -203,24 +203,44 @@ button, drops the window's draft, calls `resumeMatch()` and closes it once the s
 O does nothing for anyone else, in other phases, or typed into a text field; a checkbox of the window does not take it. The
 controls on the game page list O.
 
-Below that row the page renders [BotsPanel](#botspanel-componentsbotspaneljs), the "Bots" section,
-which shows the room's bots and gives the game master buttons to add and remove them, and in a match
-room with teams [TeamsPanel](#teamspanel-componentsteamspaneljs), the "Teams" section. `GameModule`
-passes the teams to the page through `onTeamsChange`, as it passes the game master: from the
-`scores` of the newest full update, and null in a room without teams, where the page has no Teams
-section.
+Beside "Settings" the page has the button of
+[BotsTeamsDialog](#botsteamsdialog-componentsbotsteamsdialogjs), the window of the room's bots and
+teams. `GameModule` passes the teams to the page through `onTeamsChange`, as it passes the game
+master: from the `scores` of the newest full update, and null in a room without teams.
+
+**Role.** The page takes whether this person plays or spectates from `onSpectatorChange`, and from
+the URL until the first full update. The rest of the page below follows it at once when the person
+[switches](../backend/rooms.md#role-switch).
 
 Below the game a player sees how to connect an Xbox controller, since the browser reports none
 before a button on it is pressed, and the controls of all devices in a `<details>` that starts
-collapsed. A spectator sees neither, but "You are spectating", how to mute with M, and in a training
+collapsed. A spectator sees neither, but "You are spectating", that Play makes it a player (not in a
+training room), how to mute with M, and in a training
 room "Training Mode - Nx Speed", "Max Duration" and "Max Kills" from the training URL parameters.
+
+### BotsTeamsDialog ([components/BotsTeamsDialog.js](../../../frontend/src/components/BotsTeamsDialog.js))
+
+A button above the game, beside "Settings", and the window it opens over the page, framed like the
+window of settings, with the sections [BotsPanel](#botspanel-componentsbotspaneljs) and
+[TeamsPanel](#teamspanel-componentsteamspaneljs). GamePage renders it with the room ID, the player
+token from the URL, the teams from `onTeamsChange`, and whether the player is the game master.
+
+- **Name:** the button and the window are called "Bots", "Teams" or "Bots and teams", by the
+  sections the window has.
+- **Sections:** the bots are left out while their list cannot be had, as in a deployment without the
+  Bot Service, and for others than the game master while there is no bot. The teams are there only
+  in a match room with teams. With neither there is no button, and an open window closes.
+- **Focus:** the window takes the focus itself as it opens, not its first control, so that the keys
+  of the game change nothing in it.
+- **Closing:** Close and Escape. The button does not keep the focus that the browser gives back to
+  it, so Space dashes and does not open the window again.
 
 ### BotsPanel ([components/BotsPanel.js](../../../frontend/src/components/BotsPanel.js))
 
-The "Bots" section above the game, below the room's info: the room's bots of the Bot Service, by
-name. GamePage renders it with the room ID, the player token from the URL, and whether the player is
-the game master. React draws it, not the game engine, as everything around the canvas (see [Hybrid
-Design](overview.md#hybrid-design)).
+The "Bots" section of the window: the room's bots of the Bot Service by name, one below the other.
+Its state is that of the hook `useBots()`, which BotsTeamsDialog calls, so that the list is asked for
+while the window is closed too. React draws it, not the game engine, as everything around the canvas
+(see [Hybrid Design](overview.md#hybrid-design)).
 
 - **Everybody in the game** sees the name of each bot, in the order they were added. Only the game
   master sees a "Remove" button at each, the "Difficulty" choice and "Add bot". They come and go
@@ -235,9 +255,7 @@ Design](overview.md#hybrid-design)).
   canvas, the kill feed and the match score show that name. "Bot 3 (H)" takes the number 3 as "Bot
   3" does.
 - **The list** is asked for with `listBots()` when the page opens, after each click, and every 10 s,
-  so that the page shows what others did. Only the answer to the newest request is shown. The
-  section is hidden while the list cannot be had, so a deployment without the Bot Service shows
-  none. For others than the game master it is hidden while there is no bot.
+  so that the page shows what others did. Only the answer to the newest request is shown.
 - **While a request runs** its button is disabled, until the list after it is there, so the next
   name counts the bot just added. A refusal shows the server's error, such as "This game has the
   most bots it can have", and clears with the next click.
@@ -246,26 +264,33 @@ Design](overview.md#hybrid-design)).
 
 ### TeamsPanel ([components/TeamsPanel.js](../../../frontend/src/components/TeamsPanel.js))
 
-The "Teams" section above the game, below the "Bots" section, only in a match room with teams.
-GamePage renders it with the room ID, the player token from the URL, the teams from `onTeamsChange`,
-and whether the player is the game master.
+The "Teams" section of the window, below the "Bots" section, only in a match room with teams: the
+players of each team, one below the other.
 
 - **Everybody in the game** sees the players of Orange and of Blue by name, in join order, as the
   newest full update has them, so a switch with T or a move shows on every page with the full update
-  it sends.
+  it sends. One that waits for the next round shows as "Blue next round" at the player, which is
+  still listed on its team.
 - **The game master** sees a "Switch team" button at each player, itself and bots included
-  (accessible name "Switch team of <name>"), which sends the other team with `setPlayerTeam()`. As
+  (accessible name "Switch team of <name>"), which sends the other team than that of the next round with
+  `setPlayerTeam()`. As
   the buttons of the Bots section, it gives up the focus on a click, so Space dashes, is disabled
-  while its request runs, and shows the server's error on a refusal, such as "Teams change only
-  between rounds". It stays enabled while a round is played, and the server's 409 says why. The
+  while its request runs, and shows the server's error on a refusal, such as "A team cannot be
+  left empty". It works while a round is played too, for the next round. The
   buttons come and go with the role.
 
 ### GameWrapper ([components/GameWrapper.js](../../../frontend/src/components/GameWrapper.js))
 
 Bridge between React and game engine.
 
-**Props**: roomId, playerId, playerToken, canvasSizeX, canvasSizeY, setPlayerName, setRoomName,
-setRoomCode, setRoomPassword, setGameMaster, setTeams, setRoomState, onPauseKey, onExitGame
+**Props**: roomId, playerId, playerToken, isSpectator, canSwitchRole, canvasSizeX, canvasSizeY,
+setPlayerName, setRoomName, setRoomCode, setRoomPassword, setGameMaster, setIsSpectator, setTeams,
+setRoomState, onPauseKey, onExitGame
+
+**Buttons** below the canvas: Mute, "Spectate" for a player or "Play" for a spectator, and Exit
+Game. The second calls `switchRole()` of the game and gives up the focus, so that Space dashes and
+does not press it again. It is there only with `canSwitchRole`: once the room's settings are known,
+so never in a training room, which has none.
 
 **Initialization** (the `useEffect` that calls `initGame()`):
 - Creates canvas ref
@@ -279,8 +304,11 @@ setRoomCode, setRoomPassword, setGameMaster, setTeams, setRoomState, onPauseKey,
   server..."
 - `onGameInfoChange` - Propagates room/player info to parent
 - `onGameMasterChange` - Propagates the game master, as `{id, name, isYou}` or null, to parent
-- `onTeamsChange` - Propagates the teams, as `[{playerId, name, team}]` or null, to parent through
-  `setTeams`, once for each change
+- `onSpectatorChange` - Propagates whether this person spectates, or null before the first full
+  update, to parent through `setIsSpectator`, once for each change
+- `onTeamsChange` - Propagates the teams, as `[{playerId, name, team, nextTeam?}]` or null, to parent
+  through `setTeams`, once for each change. `nextTeam` is there only for a player that changes team
+  at the next round
 - `onRoomStateChange` - Propagates the room's settings, the settings that wait for the next round
   and the phase of its match, as `{settings, pendingSettings, phase}`, to parent, once for each
   change

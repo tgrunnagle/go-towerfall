@@ -8,7 +8,7 @@ import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRi
 import { BlockLayer } from './BlockLayer.js';
 import { Countdown, GO_STEP } from './Countdown.js';
 import { crownedIds } from './Crown.js';
-import { canSwitchTeam, drawTeamSwitchHint } from './TeamSwitch.js';
+import { canSwitchTeam, drawTeamSwitchHint, queuedTeam } from './TeamSwitch.js';
 import { drawPauseHint, showsPauseHint } from './Pause.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
@@ -102,6 +102,8 @@ export class GameStateManager {
         this.objectSeqs = new Map();
         // seq of the update that trainingInfo came from
         this.trainingInfoSeq = 0;
+        // seq of the list that spectators came from. These lists have an order of their own
+        this.spectatorsSeq = 0;
         // How the match stands, null in free play. The next room may be in free play
         this.match = null;
         // The room's settings from the newest full update, null without any, as in a training
@@ -411,9 +413,10 @@ export class GameStateManager {
     }
 
     handleSpectatorsUpdate(payload) {
-        if (payload.spectators) {
-            this.spectators = payload.spectators;
-        }
+        // One older than the list shown may be out of date
+        if (!payload.spectators || payload.seq < this.spectatorsSeq) return;
+        this.spectators = payload.spectators;
+        this.spectatorsSeq = payload.seq ?? this.spectatorsSeq;
     }
 
     render(canvasCtx, timestamp) {
@@ -421,19 +424,21 @@ export class GameStateManager {
         this.renderWorldOrReplay(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
         const matchScoreBottom = this.match
-            ? drawMatchScore(canvasCtx, this.match, this.canvasSizeX / 2, Constants.OVERLAY_MARGIN_PX)
+            ? drawMatchScore(canvasCtx, this.match, this.canvasSizeX / 2, Constants.OVERLAY_MARGIN_PX,
+                queuedTeam(this.match, this.currentPlayerObjectId))
             : 0;
         this.roomEffects.drawBanners(canvasCtx, timestamp, this.canvasSizeX / 2, matchScoreBottom + Constants.OVERLAY_MARGIN_PX);
         this.lava.drawWarning(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY / 3);
         let hintBottom = this.canvasSizeY - Constants.OVERLAY_MARGIN_PX;
-        if (this.canSwitchTeam()) {
-            hintBottom = drawTeamSwitchHint(canvasCtx, this.canvasSizeX / 2, hintBottom) - Constants.OVERLAY_MARGIN_PX;
+        // Not over the floor of a living player during a round, who can switch all the same
+        if (this.canSwitchTeam() && (this.match.phase !== 'playing' || this.isCurrentPlayerDead())) {
+            hintBottom = drawTeamSwitchHint(canvasCtx, this.match, this.currentPlayerObjectId, this.canvasSizeX / 2, hintBottom) - Constants.OVERLAY_MARGIN_PX;
         }
         if (showsPauseHint(this.match, this.isGameMaster)) {
             drawPauseHint(canvasCtx, this.canvasSizeX / 2, hintBottom);
         }
         if (this.isWatching()) {
-            this.itemVote.draw(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY - Constants.OVERLAY_MARGIN_PX,
+            this.itemVote.draw(canvasCtx, timestamp, this.canvasSizeX / 2, hintBottom,
                 { canVote: this.isCurrentPlayerDead() });
         }
         const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
@@ -615,7 +620,7 @@ export class GameStateManager {
         return !this.hasCurrentPlayer() || this.isCurrentPlayerDead();
     }
 
-    // Whether the current player may switch teams now (see TeamSwitch.js)
+    // Whether the current player may switch teams, now or at the next round (see TeamSwitch.js)
     canSwitchTeam() {
         return this.hasCurrentPlayer() && canSwitchTeam(this.match, this.currentPlayerObjectId);
     }

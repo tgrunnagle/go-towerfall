@@ -26,6 +26,13 @@ ROLLOUT = NUM_ENVS * N_STEPS
 
 CHILD_TIMEOUT_SECONDS = 60.0
 
+REMOVED_REWARD_OFF = {
+    "arrow_pickup_reward": 0.0,
+    "arrow_pickup_reward_limit": 1,
+    "arrow_pickup_reward_window_sec": 3.0,
+}
+"""What every run recorded before #506 has in its configuration."""
+
 
 def create_run(tracker: RunTracker, **overrides: object) -> TrainingRun:
     """Record a small pending run, with its registry beside the runs."""

@@ -22,6 +22,7 @@ from bot.training.registry.model_metadata import (
     ModelMetadata,
     NetworkArchitecture,
     OpponentEvaluation,
+    RecipeVersion,
     TrainingMetrics,
 )
 from bot.training.registry.storage_backend import StorageBackend
@@ -243,6 +244,7 @@ class ModelRegistry:
         decision_ticks: int = DEFAULT_TICKS_PER_STEP,
         difficulty: Difficulty | None = None,
         champion: int | None = None,
+        recipe: RecipeVersion | None = None,
     ) -> str:
         """Register a Stable-Baselines3 PPO model in the registry.
 
@@ -269,6 +271,7 @@ class ModelRegistry:
                 decision interval in 20 ms ticks (1 to 50)
             difficulty: The difficulty of a champion (easy, medium or hard)
             champion: A champion's number within its difficulty, from 0
+            recipe: The recipe that trained the model, if it was versioned
 
         Returns:
             The assigned model_id
@@ -319,6 +322,7 @@ class ModelRegistry:
                 decision_ticks=decision_ticks,
                 difficulty=difficulty,
                 champion=champion,
+                recipe=recipe,
             )
 
             # Metadata is validated above, before anything is written. If

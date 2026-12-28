@@ -128,6 +128,10 @@ class WorkerConfig:
             that it pickles
         teammates: The teammate seat of a team lineup, a tuple of names, else
             none; it draws as the seat after the opponent seats
+        kill_target: Kills that win a match of a kill-target lineup; None for one
+            life or last one standing
+        imitate: Label each step with what the rule-based bot would have done in the
+            learner's place, until told to stop
     """
 
     index: int
@@ -147,6 +151,8 @@ class WorkerConfig:
     scenario_episodes: int = DEFAULT_SCENARIO_EPISODES
     env_factory: Callable[[WorkerEnvSpec], Any] = field(default=stepped_env)
     teammates: tuple[tuple[str, ...], ...] = ()
+    kill_target: int | None = None
+    imitate: bool = False
 
     @property
     def seats(self) -> tuple[tuple[str, ...], ...]:
@@ -279,6 +285,16 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
             for seat in range(len(config.seats))
         ]
         opponents = players[:seats]
+        if config.kill_target is not None:
+            termination_config = TerminationConfig.kill_target(
+                config.kill_target, config.max_episode_steps
+            )
+        elif seats > 1:
+            termination_config = TerminationConfig.last_one_standing(
+                seats, config.max_episode_steps
+            )
+        else:
+            termination_config = TerminationConfig.one_life(config.max_episode_steps)
         env = config.env_factory(
             WorkerEnvSpec(
                 index=config.index,
@@ -289,24 +305,33 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
                 decision_steps=config.decision_steps,
                 opponents=opponents,
                 teammate=players[seats] if config.teammates else None,
-                termination_config=(
-                    TerminationConfig.last_one_standing(seats, config.max_episode_steps)
-                    if seats > 1
-                    else TerminationConfig.one_life(config.max_episode_steps)
-                ),
+                termination_config=termination_config,
                 reward_config=RewardConfig(**config.reward),
                 room_settings=config.room_settings,
                 scenarios=config.scenarios,
                 scenario_episodes=config.scenario_episodes,
             )
         )
+        labels = None
+        if config.imitate:
+            from bot.training.imitation_labels import LABEL_KEY, ImitationLabels
+
+            labels = ImitationLabels(config.num_envs)
         while True:
             command, data = connection.recv()
             if command == "reset":
                 connection.send(env.reset())
             elif command == "step":
+                chosen = None if labels is None else labels.label(env)
                 env.step_async(data)
-                connection.send(env.step_wait())
+                result = env.step_wait()
+                if labels is not None and chosen is not None:
+                    labels.episodes_ended(result[2])
+                    for info, label in zip(result[3], chosen, strict=True):
+                        info[LABEL_KEY] = label
+                connection.send(result)
+            elif command == "stop_imitating":
+                labels = None
             elif command == "snapshot":
                 policies[data.model_id] = data.weights
                 decision_ticks[data.model_id] = data.decision_ticks

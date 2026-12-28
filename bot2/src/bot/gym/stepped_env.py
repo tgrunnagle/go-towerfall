@@ -54,6 +54,14 @@ episode draws which of the four players the agent is; its teammate is the other
 player of its team, which plays as an opponent does, and its opponents those of
 the other team. The episode ends when the agent or the whole other team is dead.
 
+With `TerminationConfig.kill_target` the rooms play **kill-target matches**, 1v1 or
+free-for-all: the dead respawn, and the first player to the target wins. With
+`disable_respawn_timer` a player killed inside a server step is alive again when it
+ends, so no state shows the death, but the server has let go of its keys. The env
+reads the deaths from the player stats: it counts the agent's jump, dive and dash as
+released, and tells each opponent that listens (`DeathListener`) which of its players
+died, so a held one is pressed again at the player's next decision.
+
 Each player sees what the server would show it: the
 learner's observation and each opponent's input come from that player's view of
 the room, in which every other cloaked player is replaced by its hidden state.
@@ -100,9 +108,21 @@ from stable_baselines3.common.vec_env.base_vec_env import (
 )
 
 from bot.bots.base_bot import BotAction
-from bot.controls import CONTROL_DIMS, Controls, controls_in_effect, map_controls
-from bot.gym.opponents import Opponent, seed_or_random, stationary_opponent
+from bot.controls import (
+    CONTROL_DIMS,
+    Controls,
+    controls_after_death,
+    controls_in_effect,
+    map_controls,
+)
+from bot.gym.opponents import (
+    DeathListener,
+    Opponent,
+    seed_or_random,
+    stationary_opponent,
+)
 from bot.gym.reward import RewardConfig, StandardRewardFunction
+from bot.gym.self_landing import SelfLandingTracker
 from bot.gym.termination import (
     TerminationConfig,
     TerminationTracker,
@@ -399,6 +419,8 @@ class _Room:
     # What the control mapping starts from, and what the agent chose.
     previous_controls: Controls = field(default_factory=Controls)
     chosen_controls: Controls = field(default_factory=Controls)
+    # Each player's deaths in the episode as last reported
+    deaths: dict[str, int] = field(default_factory=dict)
     opponent_deaths: int = 0
     opponent_kills: int = 0
     opponent_stomp_kills: int = 0
@@ -413,7 +435,8 @@ class SteppedVecEnv(VecEnv):
 
     Each env is one stepped room holding the agent and one opponent player, or
     several with `extra_opponents`. Such a room is a free-for-all: the dead stay
-    dead, and by default the last one standing wins. Which of the players the
+    dead, unless the rooms play to a kill target, and by default the last one
+    standing wins. Which of the players the
     agent is, is drawn for each episode. With a `teammate` and two opponents the
     room has teams, two against two: the agent and its teammate against the
     other team, whose last one standing ends the episode.
@@ -498,7 +521,8 @@ class SteppedVecEnv(VecEnv):
         Raises:
             ValueError: If num_envs, ticks_per_step, decision_steps, seed or
                 setup_retries is out of range, a last_standing termination_config does not
-                wait for every opponent's death, both map_type and
+                wait for every opponent's death, a kill-target one is given with
+                a teammate, both map_type and
                 room_settings are given, scenarios or room_scenarios is given
                 with either, scenario_episodes is below 1, room_scenarios
                 does not hold one non-empty list per room, or a teammate is
@@ -590,6 +614,10 @@ class SteppedVecEnv(VecEnv):
                 f"last_standing needs max_opponent_deaths {len(self.opponents)}, the "
                 f"number of opponents, got {termination_config.max_opponent_deaths}"
             )
+        if termination_config.whole_team and teammate is None:
+            raise ValueError("whole_team needs a teammate")
+        if termination_config.any_player and teammate is not None:
+            raise ValueError("A kill-target match has no teams: give no teammate")
         self._termination_config = termination_config
         self._win_reward = reward_config.win_reward if reward_config else 0.0
         self._teammate_kill_reward = (
@@ -598,6 +626,15 @@ class SteppedVecEnv(VecEnv):
         self._reward_fns = [
             StandardRewardFunction(reward_config) for _ in range(num_envs)
         ]
+        # One per room, or none at all when a self-landing costs nothing
+        self._self_landings = (
+            [
+                SelfLandingTracker(reward_config.self_landing_radius_px)
+                for _ in range(num_envs)
+            ]
+            if reward_config and reward_config.self_landing_penalty
+            else []
+        )
         self._trackers = [
             TerminationTracker(self._termination_config) for _ in range(num_envs)
         ]
@@ -830,11 +867,35 @@ class SteppedVecEnv(VecEnv):
         room.state = self._parse_state(room, result)
         stats = self._player_stats(result)
         reward, terminated, truncated, reason = self._score(env_index, room, stats)
-        if terminated and self._trackers[env_index].outcome == "win":
+        self._note_deaths(env_index, room, stats)
+        # A kill-target match can be won at the step limit too. It stays truncated,
+        # so the learner also bootstraps from its last observation.
+        ended = terminated or (truncated and self._termination_config.any_player)
+        if ended and self._trackers[env_index].outcome == "win":
             reward += self._win_reward
         room.episode_steps += 1
         room.episode_return += reward
         return reward, terminated, truncated, reason
+
+    def _note_deaths(
+        self, env_index: int, room: _Room, stats: dict[str, dict[str, Any]]
+    ) -> None:
+        """Let go of the keys of every player that died in the last server step.
+
+        A death releases the keys the server holds, also when the player is alive
+        again by the end of the step. The agent's controls in effect are changed
+        here; each opponent that listens keeps its own.
+        """
+        deaths = {p: int(entry.get("deaths", 0)) for p, entry in stats.items()}
+        died = {p for p, count in deaths.items() if count > room.deaths.get(p, 0)}
+        room.deaths = deaths
+        if room.agent_id in died:
+            room.previous_controls = controls_after_death(room.previous_controls)
+        for opponent, player_id in zip(
+            self._others, self._other_ids(room), strict=True
+        ):
+            if player_id in died and isinstance(opponent, DeathListener):
+                opponent.on_deaths([env_index])
 
     def _episode_info(
         self,
@@ -943,6 +1004,10 @@ class SteppedVecEnv(VecEnv):
         """One env's current episode: timesteps, deaths, kills, opponent deaths."""
         return self._trackers[env_index].get_episode_stats()
 
+    def held_controls(self, env_index: int) -> Controls:
+        """The controls the agent holds in one env's room (`controls_in_effect`)."""
+        return self._rooms[env_index].previous_controls
+
     def sim_time_ms(self, env_index: int) -> int:
         """The sim time of one env's room, in milliseconds."""
         return self._rooms[env_index].sim_time_ms
@@ -962,11 +1027,18 @@ class SteppedVecEnv(VecEnv):
         three players join on `JOIN_TEAMS`. Which of them the agent is, and so
         who its teammate and its opponents are, is drawn at each reset.
 
+        The dead stay dead with several opponents, unless the rooms play to a kill
+        target.
+
         Raises:
             SteppedEnvError: If a request fails, or the server would respawn the
                 dead in a free-for-all or a room with teams
         """
-        free_for_all = {"disableRespawn": True} if len(self.opponents) > 1 else {}
+        stay_dead = (
+            {"disableRespawn": True}
+            if len(self.opponents) > 1 and not self._termination_config.any_player
+            else {}
+        )
         teams = {"teams": True} if self.teammate is not None else {}
         scenario, room_settings = self._next_scenario(env_index, episode)
         map_type = room_settings.map_for(env_index)
@@ -983,7 +1055,7 @@ class SteppedVecEnv(VecEnv):
         created = self._setup_request(
             "/api/createGame",
             {
-                **free_for_all,
+                **stay_dead,
                 **teams,
                 "playerName": f"{self.player_name}_{env_index}",
                 "roomName": f"{self.room_name_prefix}_{self._session}_{env_index}",
@@ -1012,7 +1084,7 @@ class SteppedVecEnv(VecEnv):
             episode=episode,
         )
         self._created_rooms.append(room)
-        if free_for_all and not game.disable_respawn:
+        if stay_dead and not game.disable_respawn:
             # One opponent dying twice would count as two dead opponents.
             raise SteppedEnvError(
                 f"Room {room.room_id} does not confirm disableRespawn, which a "
@@ -1278,12 +1350,16 @@ class SteppedVecEnv(VecEnv):
             room.episode_return = 0.0
             room.previous_controls = Controls()
             room.chosen_controls = Controls()
+            room.deaths = {}
             room.opponent_deaths = 0
             room.opponent_kills = 0
             room.opponent_stomp_kills = 0
             room.teammate_kills = 0
-            room.agent_stats = self._agent_stats(room, self._player_stats(result))
-            self._reward_fns[i].reset(room.agent_stats)
+            stats = self._player_stats(result)
+            room.agent_stats = self._agent_stats(room, stats)
+            self._reward_fns[i].reset(room.agent_stats, self._arrows_held(room))
+            if self._self_landings:
+                self._self_landings[i].reset(room.state, stats)
             self._trackers[i].reset()
         for opponent in self._others:
             opponent.reset(indices)
@@ -1574,15 +1650,22 @@ class SteppedVecEnv(VecEnv):
             }
         )
 
+    def _arrows_held(self, room: _Room) -> int | None:
+        """The arrows the agent holds, or None while it is dead."""
+        agent = self._state(room).players[room.agent_id]
+        return None if agent.dead else agent.arrow_count
+
     def _score(
         self, env_index: int, room: _Room, stats: dict[str, Any]
     ) -> tuple[float, bool, bool, str | None]:
-        """Reward and termination for one room's step, from its player stats.
+        """Reward and termination for one room's step, from its player stats and the
+        state it ended in.
 
         In a room with teams:
 
         - The opponents are the other team; the teammate is not one of them.
-        - Only the opponents' deaths end the episode.
+        - The teammate's death ends nothing by itself. With `whole_team`, the
+          episode ends once both the agent and its teammate are dead.
         - Only the opponents' kills and stomps decide what killed the agent. A
           teammate's kill in the step the agent dies on spikes leaves that death
           cause other.
@@ -1595,7 +1678,12 @@ class SteppedVecEnv(VecEnv):
         previous = reward_fn.get_episode_stats()
         reported = self._agent_stats(room, stats)
         current = self._credited_stats(env_index, reported, previous)
-        reward = reward_fn.calculate(current, room.sim_time_ms)
+        self_landings = 0
+        if self._self_landings:
+            self_landings = self._self_landings[env_index].update(
+                self._state(room), stats, room.agent_id, room.opponent_ids
+            )
+        reward = reward_fn.calculate(current, self._arrows_held(room), self_landings)
 
         tracker = self._trackers[env_index]
         tracker.increment_timestep()
@@ -1604,6 +1692,9 @@ class SteppedVecEnv(VecEnv):
             new_teammate_kills = teammate_kills - room.teammate_kills
             reward += new_teammate_kills * self._teammate_kill_reward
             room.teammate_kills = teammate_kills
+            tracker.update_teammate(
+                int(stats.get(room.teammate_id, {}).get("deaths", 0)) > 0
+            )
         opponents = [
             s
             for player_id, s in stats.items()
@@ -1612,6 +1703,9 @@ class SteppedVecEnv(VecEnv):
         opponent_deaths = sum(int(entry.get("deaths", 0)) for entry in opponents)
         opponent_kills = sum(int(entry.get("kills", 0)) for entry in opponents)
         opponent_stomp_kills = sum(int(entry["stompKills"]) for entry in opponents)
+        tracker.update_opponent_kills(
+            [int(entry.get("kills", 0)) for entry in opponents]
+        )
         stomp_kills_before = room.agent_stats.stomp_kills if room.agent_stats else 0
         if current is not None:
             tracker.update_from_stats(

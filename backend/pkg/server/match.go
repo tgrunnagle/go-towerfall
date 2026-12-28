@@ -2,7 +2,6 @@ package server
 
 import (
 	"log"
-	"slices"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -277,6 +276,7 @@ func (r *GameRoom) advanceMatch() {
 				// Player wins and team wins do not convert, so a change of teams starts a new match
 				r.startNextMatch(now)
 			default:
+				r.applyQueuedTeams()
 				r.startRound(now)
 			}
 		}
@@ -303,8 +303,9 @@ func (r *GameRoom) endMatchOver(now time.Time) {
 }
 
 // startNextMatch starts round 1 of a new match, or waits for a second player when the room has
-// fewer than two. The caller must hold simLock.
+// fewer than two, with the queued changes of team done. The caller must hold simLock.
 func (r *GameRoom) startNextMatch(now time.Time) {
+	r.applyQueuedTeams()
 	if len(r.playerObjects()) >= matchMinPlayers {
 		r.startMatch(now)
 	} else {
@@ -530,7 +531,7 @@ func (r *GameRoom) matchInfo() *types.MatchStateInfo {
 		info.CountdownEndMs = m.phaseStart.Add(roundCountdown).UnixMilli()
 	}
 	for _, player := range r.playerObjects() {
-		info.Scores = append(info.Scores, types.MatchScore{PlayerID: player.GetID(), Name: player.Name, Team: player.Team(), Wins: m.winsOf(player)})
+		info.Scores = append(info.Scores, types.MatchScore{PlayerID: player.GetID(), Name: player.Name, Team: player.Team(), NextTeam: player.QueuedTeam(), Wins: m.winsOf(player)})
 	}
 	return info
 }
@@ -559,10 +560,23 @@ func (r *GameRoom) teamMembers(team int) []*game_objects.PlayerGameObject {
 	return members
 }
 
-// smallerTeam returns the team with fewer players, or Team1 if both have as many: the team of a
-// player who joins without naming one. The caller must hold simLock.
+// nextRoundTeamSize returns how many players team has in the next round, with the queued changes of
+// team done. The caller must hold simLock.
+func (r *GameRoom) nextRoundTeamSize(team int) int {
+	size := 0
+	for _, player := range r.playerObjects() {
+		if player.NextRoundTeam() == team {
+			size++
+		}
+	}
+	return size
+}
+
+// smallerTeam returns the team with fewer players in the next round, which is the first that one
+// who joins during a round plays, or Team1 if both have as many: the team of a player who joins
+// without naming one. The caller must hold simLock.
 func (r *GameRoom) smallerTeam() int {
-	if len(r.teamMembers(game_objects.Team2)) < len(r.teamMembers(game_objects.Team1)) {
+	if r.nextRoundTeamSize(game_objects.Team2) < r.nextRoundTeamSize(game_objects.Team1) {
 		return game_objects.Team2
 	}
 	return game_objects.Team1
@@ -602,11 +616,25 @@ func (r *GameRoom) fillEmptyTeam() {
 	}
 }
 
-// teamSwitchPhases are the phases in which a player may change teams, by its own switch or by a
-// move of the game master: outside the rounds, the pause included, never while one is played.
-var teamSwitchPhases = []types.MatchPhase{
-	types.MatchPhaseWaiting, types.MatchPhaseCountdown, types.MatchPhaseRoundOver, types.MatchPhaseMatchOver,
-	types.MatchPhasePaused,
+// applyQueuedTeams puts every player with a queued team on it, before a round starts. If players
+// have left the room since they queued, the switches may empty a team. Then, of those who switched
+// off it, the one that joined last stays on it. The caller must hold simLock.
+func (r *GameRoom) applyQueuedTeams() {
+	var switched []*game_objects.PlayerGameObject
+	for _, player := range r.playerObjects() {
+		if team := player.QueuedTeam(); team != game_objects.NoTeam {
+			player.SetTeam(team)
+			switched = append(switched, player)
+		}
+	}
+	if len(switched) == 0 {
+		return
+	}
+	// With a team empty, everybody who switched came from it
+	if _, alone := r.teamLeftAlone(); alone {
+		last := switched[len(switched)-1]
+		last.SetTeam(otherTeam(last.Team()))
+	}
 }
 
 // teamTargetError is the error of a move of a player that cannot have a team: one that is not in
@@ -625,21 +653,21 @@ const (
 	// errTeamsFixedInTraining is the error of a move in a stepped room, whose players keep the
 	// teams they joined, with or without teams
 	errTeamsFixedInTraining roomConflict = "Teams are fixed in a training room"
-	// errTeamsDuringRound is the error of a move while a round is played
-	errTeamsDuringRound roomConflict = "Teams change only between rounds"
 	// errTeamLeftEmpty is the error of a move of the last player of a team once a match is on
 	errTeamLeftEmpty roomConflict = "A team cannot be left empty"
 )
 
 // setTeamLocked puts a player of a match room with teams on the team that target gives for the
-// team it is on, by the rules that a player's own switch and a move of the game master share,
-// and reports whether its team changed. It
-// refuses, in this order, a player that is not in the room, a spectator, a stepped room, whose
-// teams are fixed, a room without teams,
-// a change while a round is played, and one of the last player of its team in any phase but
-// waiting, which would leave a match with one team. A player that is on its target already stays,
-// with no error, also when it is the last of it. Otherwise the team is free to choose, also
-// one that is bigger already. The caller must hold simLock, and not LockObject.
+// team it is on in the next round, by the rules that a player's own switch and a move of the game
+// master share, and reports whether anything changed. Outside the rounds the change is done at
+// once. While a round is played it is queued for the start of the next round (see
+// applyQueuedTeams), as is one that would leave a team without players before the queued changes
+// are done; a change back to the player's own team drops the queued one. It refuses, in this
+// order, a player that is not in the room, a spectator, a stepped room, whose teams are fixed, a
+// room without teams, and in any phase but waiting one that would leave a team empty in the next
+// round. A player that has its target already stays, with no error, also when it is the last of it.
+// Otherwise the team is free to choose, also one that is bigger already. The caller must hold
+// simLock, and not LockObject.
 func (r *GameRoom) setTeamLocked(playerID string, target func(from int) int) (bool, error) {
 	r.LockObject.Lock()
 	connected, inRoom := r.Players[playerID]
@@ -660,18 +688,23 @@ func (r *GameRoom) setTeamLocked(playerID string, target func(from int) int) (bo
 	if m == nil || !m.teams {
 		return false, errNoTeams
 	}
-	from := player.Team()
+	from := player.NextRoundTeam()
 	team := target(from)
 	if from == team {
 		return false, nil
 	}
-	if !slices.Contains(teamSwitchPhases, m.phase) {
-		return false, errTeamsDuringRound
+	if m.phase == types.MatchPhaseWaiting {
+		player.SetTeam(team)
+		return true, nil
 	}
-	if m.phase != types.MatchPhaseWaiting && len(r.teamMembers(from)) <= 1 {
+	if r.nextRoundTeamSize(from) <= 1 {
 		return false, errTeamLeftEmpty
 	}
-	player.SetTeam(team)
+	if m.phase == types.MatchPhasePlaying || len(r.teamMembers(player.Team())) <= 1 {
+		player.QueueTeam(team)
+	} else {
+		player.SetTeam(team)
+	}
 	return true, nil
 }
 
@@ -683,9 +716,9 @@ func otherTeam(team int) int {
 	return game_objects.Team1
 }
 
-// switchTeam moves a player of a match room with teams to the other team, by the rules of
-// setTeamLocked, and reports whether it did. A refused switch is dropped without an answer, so
-// the reason of a refusal is not needed.
+// switchTeam moves a player of a match room with teams to the team that it is not on in the next
+// round, by the rules of setTeamLocked, and reports whether anything changed. A refused switch is
+// dropped without an answer, so the reason of a refusal is not needed.
 func (r *GameRoom) switchTeam(playerID string) bool {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
@@ -695,7 +728,7 @@ func (r *GameRoom) switchTeam(playerID string) bool {
 }
 
 // movePlayerTeam puts the player with the ID given on team, for the game master with the ID
-// masterID, by the rules of setTeamLocked, and reports whether its team changed. The check of the
+// masterID, by the rules of setTeamLocked, and reports whether anything changed. The check of the
 // game master and the move are one hold of simLock, so a role lost meanwhile moves nobody.
 func (r *GameRoom) movePlayerTeam(masterID, playerID string, team int) (bool, error) {
 	r.simLock.Lock()

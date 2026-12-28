@@ -38,7 +38,7 @@ turn off is 0.
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -208,6 +208,19 @@ PATCH_OUTSIDE_ROOM: float = 0.0
 """Patch value for cells outside the room."""
 
 
+class ObservationSections(NamedTuple):
+    """A batch of observations by section, as views of the array or tensor given."""
+
+    own: Any
+    """(batch, own_size)"""
+    players: Any
+    """(batch, max_other_players, per_player_size), as are the arrows and items"""
+    arrows: Any
+    items: Any
+    patches: Any
+    """(batch, 2, patch_cells, patch_cells): the occupancy and the hazard patch"""
+
+
 @dataclass(frozen=True)
 class EgocentricObservationConfig:
     """Configuration for the egocentric observation.
@@ -268,6 +281,40 @@ class EgocentricObservationConfig:
             + self.max_tracked_arrows * self.per_arrow_size
             + self.max_tracked_items * self.per_item_size
             + 2 * self.map_size
+        )
+
+    @property
+    def feature_names(self) -> tuple[str, ...]:
+        """The name of every value of the observation vector, in order.
+
+        `own.<feature>`, `player.<feature>`, `arrow.<feature>` and
+        `item.<feature>`, the same names in each slot of a section, then
+        `occupancy` and `hazard` for each cell of the two patches.
+        """
+        return (
+            *[f"own.{name}" for name in OWN_FEATURES],
+            *[f"player.{name}" for name in PLAYER_FEATURES] * self.max_other_players,
+            *[f"arrow.{name}" for name in ARROW_FEATURES] * self.max_tracked_arrows,
+            *[f"item.{name}" for name in ITEM_FEATURES] * self.max_tracked_items,
+            *["occupancy"] * self.map_size,
+            *["hazard"] * self.map_size,
+        )
+
+    def sections(self, observations: Any) -> ObservationSections:
+        """Split a (batch, total_size) numpy array or torch tensor by section."""
+        end = 0
+
+        def take(*shape: int) -> Any:
+            nonlocal end
+            start, end = end, end + math.prod(shape)
+            return observations[:, start:end].reshape(-1, *shape)
+
+        return ObservationSections(
+            own=take(self.own_size),
+            players=take(self.max_other_players, self.per_player_size),
+            arrows=take(self.max_tracked_arrows, self.per_arrow_size),
+            items=take(self.max_tracked_items, self.per_item_size),
+            patches=take(2, self.patch_cells, self.patch_cells),
         )
 
 
@@ -369,9 +416,14 @@ class EgocentricObservationBuilder:
             features: Callable[[Any], list[float]],
         ) -> None:
             """Append the features of the nearest objects, then zeros for the rest."""
-            objects.sort(
-                key=lambda o: math.hypot(*_displacement(own, o, width, height))
-            )
+
+            def order(placed: _Placed) -> tuple[float, float, float]:
+                # Of two as far away the leftmost comes first, then the topmost: the
+                # order of the state follows IDs, which the server makes at random
+                dx, dy = _displacement(own, placed, width, height)
+                return math.hypot(dx, dy), dx, dy
+
+            objects.sort(key=order)
             for i in range(slots):
                 if i < len(objects):
                     values.extend(features(objects[i]))

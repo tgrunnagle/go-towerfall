@@ -17,7 +17,7 @@ const (
 	giantRadius  = 40.0
 	normalRadius = 20.0
 	throwDy      = -240.0
-	// A giant that stands on the ground of the default map
+	// A giant that stands on the ground of the flat test map
 	giantGroundY = groundY - 20
 )
 

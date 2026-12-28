@@ -194,7 +194,7 @@ func TestItemDrops_OffByDefault(t *testing.T) {
 
 	t.Run("training room refuses the option", func(t *testing.T) {
 		t.Parallel()
-		_, err := NewGameRoomWithTrainingConfig("id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{Enabled: true}, WithItemDrops())
+		_, err := NewGameRoomWithTrainingConfig("id", "room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{Enabled: true}, WithItemDrops())
 		if err == nil {
 			t.Error("a training room with item drops was created")
 		}

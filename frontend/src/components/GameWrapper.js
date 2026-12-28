@@ -8,6 +8,8 @@ const GameWrapper = ({
   roomId,
   playerId,
   playerToken,
+  isSpectator,
+  canSwitchRole,
   canvasSizeX,
   canvasSizeY,
   setPlayerName,
@@ -15,6 +17,7 @@ const GameWrapper = ({
   setRoomCode,
   setRoomPassword,
   setGameMaster,
+  setIsSpectator,
   setTeams,
   setRoomState,
   onPauseKey,
@@ -59,6 +62,9 @@ const GameWrapper = ({
         onGameMasterChange: (gameMaster) => {
           setGameMaster && setGameMaster(gameMaster);
         },
+        onSpectatorChange: (spectates) => {
+          setIsSpectator && setIsSpectator(spectates);
+        },
         onTeamsChange: (teams) => {
           setTeams && setTeams(teams);
         },
@@ -92,6 +98,7 @@ const GameWrapper = ({
     setRoomCode,
     setRoomPassword,
     setGameMaster,
+    setIsSpectator,
     setTeams,
     setRoomState,
     onPauseKey,
@@ -110,11 +117,18 @@ const GameWrapper = ({
     setRoomPassword && setRoomPassword(null);
     setPlayerName && setPlayerName(null);
     setGameMaster && setGameMaster(null);
+    setIsSpectator && setIsSpectator(null);
     setTeams && setTeams(null);
     setRoomState && setRoomState(NO_ROOM_STATE);
     if (onExitGame) {
       onExitGame();
     }
+  };
+
+  // A clicked button keeps the focus, and Space, the dash, would press it again
+  const handleSwitchRole = (event) => {
+    event.currentTarget.blur();
+    window.gameInstance?.switchRole();
   };
 
   return (
@@ -141,6 +155,11 @@ const GameWrapper = ({
         <button onClick={() => window.gameInstance?.toggleMuted()} className="mute-button">
           {muted ? 'Unmute (M)' : 'Mute (M)'}
         </button>
+        {canSwitchRole && (
+          <button onClick={handleSwitchRole} className="role-button">
+            {isSpectator ? 'Play' : 'Spectate'}
+          </button>
+        )}
         <button onClick={handleExitGame} className="exit-button">
           Exit Game
         </button>

@@ -223,7 +223,7 @@ light disc with a rim.
   (`readPad(pad, previous, { votes })` in [Gamepad.js](../../../frontend/public/Gamepad.js)). For a
   living player, or once the vote has ended, they send nothing. The row goes when the vote ends,
   when an update has no `itemVote`, and when the player lives again. The vote on the next item
-  starts with no choice marked.
+  starts with no choice marked, and so does that of a player who comes back from spectating.
 - **Time left.** `drawEffectBars()` draws a bar under the current player for each entry of its `fx`
   whose kind has a time limit (`effectSec`), one below the other, that shrinks to nothing as the
   time runs out. Nobody else's is drawn. The end in `fx` is on the server's sim clock, so

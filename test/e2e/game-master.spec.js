@@ -1,7 +1,7 @@
 import {
   advancedOptions, applyAdvancedOptions, cancelAdvancedOptions, closeAdvancedOptions, createGame, expect, expectInGame,
-  expectOnGround, expectPlaying, expectShown, fillJoinForm, heldArrowsAndItems, heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE,
-  openRoomSettings, shoot, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
+  expectOnGround, expectPlaying, expectShown, fillJoinForm, heldArrowsAndItems, heldMap, heldPlayers, heldRoom,
+  OPEN_MAP_TYPE, openRoomSettings, shoot, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
 // Records the changes of settings that page sends from now on

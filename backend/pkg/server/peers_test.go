@@ -93,7 +93,7 @@ func startPeers(t *testing.T, n int, others ...string) []*peerPod {
 // addRoom adds a room with one player to the server. It has no tick loop.
 func (p *peerPod) addRoom(t *testing.T) (*GameRoom, *ConnectedPlayer) {
 	t.Helper()
-	room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+	room, player, err := NewGameWithPlayer("room", "player", "testdata/flat.json")
 	if err != nil {
 		t.Fatal(err)
 	}

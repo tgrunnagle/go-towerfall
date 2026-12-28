@@ -11,8 +11,8 @@
 > [`backend/pkg/server/room_manager.go`](../../../backend/pkg/server/room_manager.go)
 >
 > **Related**: [HTTP API](http-api.md), [Bot players and the Bot Action API](bot-api.md),
-> [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment, reward and
-> termination](../bot/gym.md)
+> [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment and
+> reward](../bot/gym.md), [Termination, match formats and outcomes](../bot/termination.md)
 
 ## Training Step API
 
@@ -64,7 +64,8 @@ Response:
 }
 ```
 
-**Per room**, in request order and one after another:
+**Per room**, with the rooms of a request stepped and encoded concurrently and answered in request
+order:
 1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken`
    must be the token of the player who created the room, the one `POST /api/createGame` returned
    (`forbidden`); a player that joined the room cannot step it. The room must be a stepped room;
@@ -168,7 +169,7 @@ update).
 **Teams in a stepped room:** a stepped room created with `teams` has two [teams](matches.md#matches)
 and no rounds, so a training client can put a teammate beside its agent. Its creator is on team 1.
 Each player who joins goes to the team its join names (`team` on `POST /api/joinGame`), or without
-one to the smaller team, and to team 1 if both have as many (`smallerTeam()`, in `addPlayer`). A
+one to the smaller team, and to team 1 if both have as many (`smallerTeam()`, in `newPlayerObject`). A
 reset keeps every player's team, and each player's state carries `team` in step and reset results.
 Nobody switches or is moved: `setTeamLocked()` refuses every change of team in a stepped room, so a
 player's `SwitchTeam` is dropped as any refused switch is, and the game master's move answers 409

@@ -91,30 +91,41 @@ SIEM events, and whoever acts on the mode checks `match` again under `simLock`.
 - `/api/rooms/{id}/reset` follows the mode (see Reset in [matches.md](matches.md)).
 
 **Teams:** a match room with teams (created with `teams`, or switched to them by the game master)
-plays two teams against each other. A player who joins is put on a team, and may then switch teams
-outside the rounds, and the [game master](#game-master) may move any player, by the same rules. A
+plays two teams against each other. A player who joins is put on a team, and may then switch teams,
+during a round for the next one, and the [game master](#game-master) may move any player, by the same rules. A
 [stepped room](training-step.md#stepped-rooms) created with `teams` has teams too, with no rounds: a
 join may name its team, and nobody switches (see Teams in a stepped room there).
 - **Joining**: a player who joins goes to the smaller team, and to team 1 if both have as many
   players, also during a match, in which it waits for the next round as anybody does
-  (`smallerTeam()`, in `addPlayer`). A spectator has no team.
+  (`smallerTeam()`, in `newPlayerObject`). The sizes are those of the next round, with the queued
+  switches done. A spectator has no team: a player who becomes one leaves
+  its team, and a spectator who becomes a player goes to the smaller one (see [Role
+  switch](rooms.md#role-switch)).
 - **Switching**: a player sends `SwitchTeam` (see [WebSocket
-  Protocol](websocket.md#websocket-protocol)) to move to the other team (`switchTeam()`). It may do
-  so only outside the rounds: while `waiting`, in a `countdown`, in `round_over`, in `match_over`
-  and while `paused`, and never while `playing`, also when it is dead. The choice is free, so a team
-  may have more players than the other, as three against one. Only the last player of a team cannot
-  switch once a match is on, since a match needs both teams; while `waiting` anybody can. A
+  Protocol](websocket.md#websocket-protocol)) to move to the other team (`switchTeam()`).
+  Outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`, `paused`) it does so at
+  once. While `playing`, dead or alive, the switch is queued (`QueueTeam()`): the player stays on its
+  team, also in `round_over` or `match_over`, so the round is played, scored and replayed as it
+  began, and changes team as the next round starts, before the comeback shields
+  (`applyQueuedTeams()`). Until then `scores` has the new team as `nextTeam`, and another switch
+  takes it back. A queued switch goes when its player leaves or spectates, and when the game master
+  changes the teams. The choice is free, so a team
+  may have more players than the other, as three against one. Only the last player of a team in the next
+  round, with the queued switches done, cannot switch once a match is on, since a match needs both
+  teams; while `waiting` anybody can. If a leave means that the queued switches would empty a team,
+  the one of them who joined last stays on it. A switch in `round_over`, `match_over` or `paused`
+  that would leave a team empty until the queued ones are done is queued too. A
   spectator cannot switch, nor can a player in a room without teams. A switch that is refused is
   dropped without an answer; one that is done sends a full update, with the new team in the player's
-  state and in `scores`. A switch in a countdown keeps the [comeback shields](matches.md#matches)
+  state and in `scores`, or only `nextTeam` for a queued one. A switch in a countdown keeps the [comeback shields](matches.md#matches)
   that round started with: they go by the wins of the team the player had then.
 - **Moving**: the game master puts any player of the room, itself, a person or a bot, on team 1 or 2
   with `PUT /api/rooms/{id}/players/{pid}/team` (see [HTTP API](http-api.md#http-api),
-  `movePlayerTeam()`). A move obeys every rule of a switch: the phases, the last player of a team,
+  `movePlayerTeam()`). A move obeys every rule of a switch: the queue during a round, the last player of a team,
   spectators and rooms without teams, the full update and the comeback shields. One function,
   `setTeamLocked()`, holds these rules for both, so they cannot disagree. A move to the team the
-  player is on changes nothing and sends no update, also for the last player of that team and during
-  `playing`. The check of the game master, of the player and the move are one hold of `simLock`,
+  player is on changes nothing and sends no update, also for the last player of that team, unless it
+  takes back a queued switch. The check of the game master, of the player and the move are one hold of `simLock`,
   with `LockObject` taken inside it for the role and the player, so a role lost or a player gone
   meanwhile moves nobody. A move is no lock: a person may switch back with `SwitchTeam`. Rule-based
   bots read their team from each state, so they follow a move.
@@ -164,15 +175,18 @@ in the order of the bot endpoints. For the settings, the pause and the resume,
 `gameMasterRequest()` then refuses a training room (see the statuses under
 [HTTP API](http-api.md#http-api) and [Bot players](bot-api.md#bot-players)).
 
-- **Game master**: the player of a room who may manage its bots, change its
+- **Game master**: the player or spectator of a room who may manage its bots, change its
   [settings](matches.md#matches), pause a match at its end and move players between
   [teams](matches.md#matches). Not the owner of a room, which is the pod that holds it (see [Several
   Pods](concurrency.md#several-pods)), nor its creator, the client that the limit of open rooms
   counts (see [Client Limits](siem-and-limits.md#client-limits)).
-- **Candidate**: a player with an open connection that is no spectator and no [bot
-  player](bot-api.md#bot-players).
+- **Candidate**: who the role can pass to (`gameMasterCandidatesLocked()`): a player with an open
+  connection that is no [bot player](bot-api.md#bot-players). Only while there is no such player, a
+  spectator with an open connection. A bot player never is one, and in a training or stepped room a
+  spectator never is: the room's client may drive it over HTTP without a connection, and whoever
+  watches would take the role over after 30 s.
 
-The server keeps no other role for players. A closed browser tab sends no exit, so its player stays
+The server keeps no other role. A closed browser tab sends no exit, so its player or spectator stays
 in the room without a connection, and the role also passes on after a time without one:
 
 - The player who created the room is its game master from the start.
@@ -182,8 +196,12 @@ in the room without a connection, and the role also passes on after a time witho
   to 31 s after the loss.
 - Without a candidate, a game master that is still in the room keeps the role. After 30 s without a
   connection, the next candidate to connect gets it, which may be the same player.
-- If the game master exits and there is no candidate, the room has none. The next candidate to
-  connect gets the role.
+- If the game master exits and there is no candidate, as when only bot players and people without a
+  connection are left, the room has none. The next candidate to connect gets the role.
+- A game master that switches between playing and spectating keeps the role, its rights and a pause
+  that it holds (see [Role switch](rooms.md#role-switch)).
+- A spectator that has the role keeps it when a player joins or connects. The role passes from it
+  only as from a player.
 - A player that lost the role and comes back is an ordinary player. A player that rejoins within 30
   s keeps it.
 - Choosing and setting the role is one step, under `LockObject`, in the same hold that removes a
@@ -192,7 +210,7 @@ in the room without a connection, and the role also passes on after a time witho
 - The role ends with the room. A reset of the room and a new match do not change it.
 - A role that passes, or a game master that has had no connection for 30 s, ends a
   [pause](matches.md#matches) that it holds, and the next match starts.
-- Every full update names the game master (`gameMasterId`, see [WebSocket
+- Every full update names the game master (`gameMasterId` and `gameMasterName`, see [WebSocket
   Protocol](websocket.md#websocket-protocol)), and a change of the role sends one at once.
 - The room learns who has a connection from the server: after each change to `connectionsByRoom`,
   and under `serverLock`, the server hands it the set of players with a connection

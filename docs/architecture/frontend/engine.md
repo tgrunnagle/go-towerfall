@@ -31,8 +31,11 @@ stay. `initGame()` starts loading the sprite sheets (`sprites.load()`).
   open
 - `playerInfo`, `roomInfo` - Player and room of the open game, with the credentials for `RejoinGame`
 - `gameMaster` - The room's game master as `{id, name, isYou}`, or null
+- `isSpectator` - Whether this person spectates: the newest full update holds no player of its own.
+  Null before the first one
 - `teams` - The players of a match room with teams, from the `scores` of the newest full update, as
-  `[{playerId, name, team}]` in join order, or null in a room without teams
+  `[{playerId, name, team, nextTeam?}]` in join order, or null in a room without teams. `nextTeam`
+  is there only for a player that changes team at the next round
 - `roomState` - The room's `settings` from the newest full update, its `pendingSettings` and the
   `phase` of its match, each null without one (a training room, nothing waiting, free play)
 
@@ -46,6 +49,7 @@ stay. `initGame()` starts loading the sprite sheets (`sprites.load()`).
 | `handleMessage()` | Routes incoming messages by type |
 | `animate()` | requestAnimationFrame render loop |
 | `exitGame()` | Sends `ExitGame`, then `cleanupGame()`, which closes the connection |
+| `switchRole()` | Sends `SetSpectator` for the other role (the Spectate and Play button) |
 | `rejoinGame()` | Sends `RejoinGame`, each time the connection opens |
 
 **Input handling**:
@@ -113,7 +117,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 **Key properties**:
 - `gameObjects` - Plain object of objectId -> GameObject instance
-- `spectators` - List of spectator names
+- `spectators` - Spectator names of the newest `Spectators` list, by its `seq` (`spectatorsSeq`)
 - `trainingInfo` - Training mode overlay data
 - `match` - How the match stands, null in free play (see [Match
   score](effects.md#match-score-matchscorejs)). A full update without `match`, no older than the
