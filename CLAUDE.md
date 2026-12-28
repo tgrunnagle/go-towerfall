@@ -86,14 +86,3 @@ Keep these docs up to date: a change is not finished while a topic file describe
 - Describe the code as it is now, not its history. Keep each topic file within its size cap: split one that would pass it into two and list both in the index.
 - Link code by file and name the symbol; never use a `#L<n>` line anchor. Run `task docs:check` after changing docs. It checks links, size and headers, not whether the text is still true.
 
-## Papercuts
-
-If a papercuts MCP server is connected (tools named `papercuts_*`), use it:
-
-- Before non-trivial work, call `papercuts_search` with this repository's context
-  (`repo_name: tgrunnagle/go-towerfall`) to learn known gotchas and workarounds.
-- When something costs you time (a flaky tool, a misleading error, a setup snag),
-  search first, then call `papercuts_record_occurrence` on a match or `papercuts_report`
-  for a new one, and carry on with your task. Never include secrets.
-
-If no such tools are available, ignore this section.
