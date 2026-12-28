@@ -57,6 +57,7 @@ or `lava`, so such a state is never over and has no low gravity or lava.
 |-----------|-------------|
 | [base_bot.py](../../../bot2/src/bot/bots/base_bot.py) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot`, `RuleBasedBotConfig`, `LIVE_RULE_BASED_CONFIG`, `RuleBasedBotRunner` - Heuristic opponent for training and live rooms |
+| [rule_based_controls.py](../../../bot2/src/bot/bots/rule_based_controls.py) | `RuleBasedControls` - What the rule-based bot would choose in a policy's place, as controls, for [imitation](lineups.md#lineup-trainer-traininglineups) |
 | [neural_net_bot.py](../../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()` - Aiming over the server's arrow flight |
 | [geometry.py](../../../bot2/src/bot/geometry.py) | `wrapped_displacement()` - The shorter way to a point, across the room or around its edge |
@@ -73,8 +74,8 @@ rule-based bot closes in on, aims at and shoots only players of the other team, 
 is nearer, and it dodges only [enemy
 arrows](actions-and-observation.md#egocentric-observation-observationegocentricpy), never a
 teammate's. Neural network bots see teams in their observation (`teammate` in each player slot,
-`enemy` in each arrow slot); a lineup run's team lineups train on them, but no shipped model has been
-trained so.
+`enemy` in each arrow slot); a lineup run's team lineups train on them, as the runs of the shipped
+medium and hard models did.
 
 **RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows.
 `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the
@@ -113,8 +114,9 @@ Terms:
 | `standoff_px` (standoff) | 250 | 250 |
 | `dodges` (dodge enemy arrows) | on | on |
 
-The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat. The aim error is
-drawn from the generator passed to the bot (`rng`), which nothing else uses.
+The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat, with the settings
+of the [difficulty map](#bot-service-service) laid over it for a bot added by difficulty. The aim
+error is drawn from the generator passed to the bot (`rng`), which nothing else uses.
 
 - **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a
   shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the
@@ -203,12 +205,14 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 it only through the backend, whose `GET` and `POST /api/rooms/{id}/bots`,
 `DELETE /api/rooms/{id}/bots/{botId}` and `GET /api/botModels` ask it (see
 [backend/bot-api.md](../backend/bot-api.md#bot-players)). It has no authentication, so it must not be
-public. `task bot2:service` starts it.
+public. `task bot2:service` starts it, and `task bot2:service:dev` with auto-reload on
+`127.0.0.1` only, both with `bot2/models/` as the registry unless `MODEL_REGISTRY_PATH` is set.
 
 | Reference | Description |
 |-----------|-------------|
 | [bot_service.py](../../../bot2/src/bot/service/bot_service.py) | The HTTP API (FastAPI) |
 | [bot_manager.py](../../../bot2/src/bot/service/bot_manager.py) | `BotManager` - Adds and removes bots, and keeps the limits |
+| [difficulties.py](../../../bot2/src/bot/service/difficulties.py) | `DifficultyMap`, `load_difficulty_map()` - Which bot plays each difficulty |
 | [websocket_bot.py](../../../bot2/src/bot/service/websocket_bot.py) | `WebSocketBotClient` - The connection of one bot |
 | [\_\_main\_\_.py](../../../bot2/src/bot/service/__main__.py) | Entry point, reads the environment variables |
 
@@ -224,7 +228,7 @@ public. `task bot2:service` starts it.
 |----------|---------|---------|
 | `BOT_SERVICE_HOST`, `BOT_SERVICE_PORT` | `0.0.0.0`, `8080` | Where the service listens |
 | `GAME_SERVER_HTTP_URL`, `GAME_SERVER_WS_URL` | `http://localhost:4000`, `ws://localhost:4000/ws` | The game server |
-| `MODEL_REGISTRY_PATH` | none | The [model registry](registry.md#model-registry-trainingregistry). Without it, or with a registry of no usable model, there are only rule-based bots. The image sets it to its [shipped models](#bot-service-service) |
+| `MODEL_REGISTRY_PATH` | none | The [model registry](registry.md#model-registry-trainingregistry). Without it, or with a registry of no usable model, there are only rule-based bots, so the service starts only with no difficulty map or one of rule-based bots only (a map that names a model that did not load stops it). The image sets it to its [shipped models](#bot-service-service). The [difficulty map](#bot-service-service) is read from it too |
 | `DEFAULT_DEVICE` | `cpu` | Where neural network bots run. The image has no CUDA |
 
 **Models** are loaded once, when the service starts, and all bots of a model share it. A model that
@@ -236,16 +240,41 @@ of the model's metadata, and `/bots/models` returns each model's `decision_ticks
 added to the registry later is not seen until a restart. Reading a registry writes nothing, so it
 can be on a read-only filesystem. The process uses one torch thread, as one process has one CPU.
 
+**Difficulty map:** `difficulties.yaml` in the registry's directory says which bot plays each
+difficulty, `easy`, `medium` and `hard`. An entry is the rule-based bot, with any fields of
+`RuleBasedBotConfig` under `rule_based`, which lay over `LIVE_RULE_BASED_CONFIG`, or a loaded model, as `{bot_type: neural_network, model_id: <id>}`. The shipped map,
+[`bot2/models/difficulties.yaml`](../../../bot2/models/difficulties.yaml), changes only through a
+reviewed PR, like the models. Without a registry, or with one that has no such file, the service
+uses `BUILT_IN_DIFFICULTY_MAP`, whose entries are all rule-based, and logs that. The shipped map has
+each difficulty play its shipped model (see Shipped model below). The built-in map has the
+rule-based bot at every difficulty, with these settings:
+
+| Difficulty | `min_charge_sec` | `aim_error_deg` | `standoff_px` | `dodges` |
+|---|---|---|---|---|
+| `easy` | 0.9 | 12 | 250 | off |
+| `medium` (`LIVE_RULE_BASED_CONFIG`) | 0.6 | 6 | 250 | on |
+| `hard` | 0.35 | 2 | 250 | on |
+
+The map
+is read once, at the start, after the models. The service does not start with a file that is not a
+valid map, with an error that names the file and the difficulty (`DifficultyMapError`): a missing
+difficulty, an unknown key, a value of another type or out of range (`aim_error_deg` is at least 0,
+`min_charge_sec` and `standoff_px` above 0, and all are finite), a key of the other `bot_type`, or a
+model that did not load. So a bot's mark never names a difficulty that it does not play.
+
 **Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the
-service's image contains. **None ships**: the models trained before the observation changed (#422)
-were removed, and `bot2/models/` is a registry with no models until one is trained on the current
-observation. Until then the service lists no models (`/bots/models` is empty), the game offers the
-rule-based bot only, and adding a `neural_network` bot answers 400, "Model '<id>' is not available".
-Loading a model can run code from its file, so models come only through a reviewed PR, which copies
-one there from the registry it was trained in (see the [bot2
-README](../../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not load
-or fit, and checks today that none ships. The model files are stored in Git LFS, and the image build
-fails when one is an LFS pointer rather than the model; it builds with no models, and fails without
+service's image contains. Three ship, `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`: the champions
+0, 1 and 2 of one lineage of `config/mechanics.yaml`, which decides every 80 ms (`decision_ticks` 4), tagged `easy`, `medium` and
+`hard`, each as champion 0, in their metadata, which the shipped difficulty map plays at those difficulties. Each passed
+the [champion gate](champion-gate.md), so it beats the rule-based bot of the reference config, in one
+life and first to 5 kills, and every combination of the easier ones, on every map and scenario. `/bots/models` lists the three, and adding a `neural_network` bot of any other model answers
+400, "Model '<id>' is not available". Loading a model can run code from its file, so models come
+only through a reviewed PR, which copies one there from the registry it was trained in (see the
+[bot2 README](../../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not
+load or fit, if the shipped map does not have each difficulty play a shipped model of that
+difficulty, or if a model's recorded gate does not show, by the 95% Wilson interval, that it beats the
+rule-based bot and every easier model. The model files are stored in Git LFS, and the image build fails when one is an
+LFS pointer rather than the model; it builds with no models, and fails without
 `bot2/models/index.yaml`.
 
 **Deployment:** `task compose` and the [kind deployment](../../../k8s/README.md) run the image built
@@ -256,9 +285,13 @@ Release](../../../k8s/README.md#running-the-bot-service-from-a-release) says wha
 set.
 
 **Adding a bot:** the body of `/bots/spawn` is `room_code`, `room_password` (default `""`) and
-`bot_config`: `bot_type` (`rule_based` or `neural_network`), `model_id` or else `generation` (the
-first loaded model of that generation), and `player_name` (default `Bot`). A bot is described
-(`BotInfo`) by `bot_id`, `bot_type`, `model_id`, `player_name`, `room_code` and `is_connected`.
+`bot_config`: `player_name` (default `Bot`) and either `difficulty`, or `bot_type` (`rule_based` or
+`neural_network`) with `model_id` or else `generation` (the first loaded model of that generation).
+With `difficulty` the bot of the difficulty map plays, and the service appends the **difficulty
+mark**, ` (E)`, ` (M)` or ` (H)` (`DIFFICULTY_MARKS`), to the name. A bot is described (`BotInfo`) by
+`bot_id`, `bot_type`, `model_id`, `difficulty` (null for a bot added by `bot_type`), `player_name`
+(with its mark), `room_code` and `is_connected`; for a bot added by difficulty, `bot_type` and
+`model_id` are those of the map's entry.
 `/bots/spawn` answers once the bot has joined (its WebSocket connection included)
 or was refused, and after 8 s at the latest (`SPAWN_TIMEOUT_SEC`), below the 10 s for which the
 backend waits. A bot that has not joined by then is given up, and what it holds is closed after the
@@ -272,7 +305,7 @@ sent once and never retried, as a lost answer may hide a join that succeeded. A 
 | The bot's join was refused | That of the join, with its error and `Retry-After` |
 | A limit of the service | 409 for the room, 503 for the service |
 | A model that did not load or does not exist, or no loaded model of the `generation` | 400 |
-| A model for a rule-based bot, or none for a neural network bot | 422, FastAPI's own answer, without `error` |
+| A model for a rule-based bot, or none for a neural network bot; both or neither of `difficulty` and `bot_type`; a `difficulty` with a model, or an unknown one | 422, FastAPI's own answer, without `error` |
 | Any other failure | 500, "The bot could not be added" |
 | Joining took over 8 s, or the game server did not answer | 504 |
 

@@ -3,13 +3,14 @@
 Used by the orchestrator's periodic evaluation and by `bot model evaluate`.
 Episode results come from the `infos[i]["episode"]` entry the stepped
 environment writes when an episode ends (return, length, kills, deaths,
-outcome and its cause, trade, catches, shots, dashes and scenario). The win rate is
-reported with a 95% Wilson score interval.
+outcome and its cause, trade, catches, shots, dashes, arrow and item pickups, and scenario).
+The win rate is reported with a 95% Wilson score interval.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -51,6 +52,29 @@ def wilson_interval(
     return low, high
 
 
+def newcombe_interval(
+    successes: int, trials: int, base_successes: int, base_trials: int
+) -> tuple[float, float]:
+    """Newcombe's 95% interval for the difference of two independent proportions.
+
+    The difference is `successes / trials` minus `base_successes / base_trials`,
+    and the interval combines the two Wilson intervals. A proportion without
+    trials counts as 0 with the interval (0, 1), so the result is then wide.
+
+    Returns:
+        (low, high), within [-1, 1]
+    """
+    rate = successes / trials if trials else 0.0
+    base_rate = base_successes / base_trials if base_trials else 0.0
+    low, high = wilson_interval(successes, trials)
+    base_low, base_high = wilson_interval(base_successes, base_trials)
+    difference = rate - base_rate
+    return (
+        max(-1.0, difference - math.hypot(rate - low, base_high - base_rate)),
+        min(1.0, difference + math.hypot(high - rate, base_rate - base_low)),
+    )
+
+
 class Policy(Protocol):
     """Anything with SB3's `predict` signature, such as a `PPO` model."""
 
@@ -61,6 +85,11 @@ class Policy(Protocol):
         episode_start: Any = None,
         deterministic: bool = False,
     ) -> tuple[np.ndarray, Any]: ...
+
+
+DecisionHook = Callable[[Any, np.ndarray], None]
+"""Called before each decision with every env's observation, and whether each env
+is still playing an episode that counts."""
 
 
 @dataclass
@@ -81,6 +110,8 @@ class PolicyEvaluation:
         catches: Arrows the agent caught in each episode
         shots: Arrows the agent shot in each episode
         dashes: Dashes the agent started in each episode
+        arrow_pickups: Arrows the agent picked up in each episode
+        item_pickups: Items the agent took in each episode, hot potatoes excepted
         scenarios: The map and switches each episode was played with, as
             `Scenario.as_info` writes them (None when the env did not report one)
     """
@@ -95,6 +126,8 @@ class PolicyEvaluation:
     catches: list[int] = field(default_factory=list)
     shots: list[int] = field(default_factory=list)
     dashes: list[int] = field(default_factory=list)
+    arrow_pickups: list[int] = field(default_factory=list)
+    item_pickups: list[int] = field(default_factory=list)
     scenarios: list[dict[str, Any] | None] = field(default_factory=list)
 
     @property
@@ -148,6 +181,8 @@ class PolicyEvaluation:
             avg_catches=sum(self.catches) / episodes,
             avg_shots=sum(self.shots) / episodes,
             avg_dashes=sum(self.dashes) / episodes,
+            avg_arrow_pickups=sum(self.arrow_pickups) / episodes,
+            avg_item_pickups=sum(self.item_pickups) / episodes,
         )
 
     def summary(self) -> dict[str, float]:
@@ -201,6 +236,7 @@ def run_policy_episodes(
     env: VecEnv,
     episodes: int,
     deterministic: bool = False,
+    on_decision: DecisionHook | None = None,
 ) -> PolicyEvaluation:
     """Play `episodes` whole episodes with a policy, from a fresh reset.
 
@@ -215,6 +251,8 @@ def run_policy_episodes(
         episodes: Episodes to complete
         deterministic: Take the policy's most likely action instead of
             sampling one
+        on_decision: Called before each decision. An env that has played its
+            share plays on until the others have, and is marked as not counting
 
     Returns:
         The results of the counted episodes, in the order they ended
@@ -228,6 +266,8 @@ def run_policy_episodes(
     result = PolicyEvaluation()
     observations = env.reset()
     while result.episodes < episodes:
+        if on_decision is not None:
+            on_decision(observations, np.less(counted, quotas))
         actions, _ = policy.predict(observations, deterministic=deterministic)
         observations, _, dones, infos = env.step(actions)
         for i, (done, info) in enumerate(zip(dones, infos, strict=True)):
@@ -246,5 +286,7 @@ def run_policy_episodes(
             result.catches.append(int(episode.get("catches", 0)))
             result.shots.append(int(episode.get("shots", 0)))
             result.dashes.append(int(episode.get("dashes", 0)))
+            result.arrow_pickups.append(int(episode.get("arrow_pickups", 0)))
+            result.item_pickups.append(int(episode.get("item_pickups", 0)))
             result.scenarios.append(episode.get("scenario"))
     return result

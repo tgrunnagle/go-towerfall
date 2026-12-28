@@ -38,6 +38,19 @@ vars:
 
 tasks:
   #
+  # verification of a whole branch
+  #
+  verify:
+    desc: >-
+      Run every local suite once, side by side where they don't disturb each other: lint and type
+      checks, the unit suites, the frontend build, then the bot2 integration tests (not slow) and
+      the browser tests against a task compose deployment it makes. Prints one summary; the logs
+      are in .verify/
+    silent: true
+    cmds:
+      - '"{{.BASH}}" test/verify.sh'
+
+  #
   # docker compose (local deployment) tasks
   #
   # Parameters: DEPLOY_NAME=... names the deployment (default: towerfall-<dir>-<hash>),
@@ -272,17 +285,24 @@ tasks:
 
   bot2:test:unit:
     dir: bot2
-    desc: Run bot2 unit tests only (excluding slow tests, no server required)
+    desc: Run bot2 unit tests only (excluding slow tests, no server required), on up to 8 processes (WORKERS=n to change, 0 for one process)
+    # pytest-xdist: "auto" is one worker per CPU, and the cap leaves room for other checkouts.
+    # The integration tests get fewer, as they share one game server. One thread per worker for
+    # torch and numpy, which would otherwise each start one per CPU.
+    env: &bot2_test_env
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     cmds:
-      - uv run pytest tests/unit/ -v -m "not slow"
+      - uv run pytest tests/unit/ -v -m "not slow" -n {{.WORKERS | default "auto"}} --maxprocesses=8 --dist worksteal
     deps:
       - bot2:install
 
   bot2:test:unit:cover:
     dir: bot2
     desc: Run bot2 unit tests (excluding slow) with coverage; writes a per-package table to bot2/coverage.md (no threshold)
+    env: *bot2_test_env
     cmds:
-      - uv run pytest tests/unit/ -v -m "not slow" --cov=bot --cov-report=term --cov-report=json:coverage.json
+      - uv run pytest tests/unit/ -v -m "not slow" -n {{.WORKERS | default "auto"}} --maxprocesses=8 --dist worksteal --cov=bot --cov-report=term --cov-report=json:coverage.json
       - uv run python scripts/coverage_table.py coverage.json > coverage.md
       - cat coverage.md
     deps:
@@ -306,9 +326,10 @@ tasks:
 
   bot2:test:integration:fast:
     dir: bot2
-    desc: Run bot2 integration tests (excluding slow tests, requires running server)
+    desc: Run bot2 integration tests (excluding slow tests, requires running server), on up to 4 processes (WORKERS=n to change, 0 for one process)
+    env: *bot2_test_env
     cmds:
-      - uv run pytest tests/integration/ -v -m "not slow"
+      - uv run pytest tests/integration/ -v -m "not slow" -n {{.WORKERS | default "auto"}} --maxprocesses=4 --dist worksteal
     deps:
       - bot2:install
 
@@ -342,9 +363,15 @@ tasks:
         # Accepted advisories, one `--ignore-vuln <ID>` per line, each with a comment
         # giving the reason it is accepted.
         ignores=(
+          # pillow (GHSA-rr9w-vmjp-9cg9): ImageMath integer divide or modulo of
+          # INT32_MIN by -1 crashes the process. No release fixes it yet. bot2 never
+          # imports PIL: it comes in through matplotlib and tensorboard, which do not
+          # run ImageMath on untrusted images. Drop this once a fixed pillow ships.
+          --ignore-vuln CVE-2026-137940
         )
-        # torch resolves from the pytorch-cuda index with a +cu128 local version, which
-        # pip-audit cannot look up on PyPI: it is reported as skipped, not audited.
+        # On Linux and Windows torch resolves from the pytorch-cuda index with a +cu132
+        # local version, which pip-audit cannot look up on PyPI: it is reported as
+        # skipped, not audited. On macOS it is PyPI's build, which is audited.
         uvx pip-audit@2.10.1 --disable-pip --no-deps -r "$req" "${ignores[@]}"
 
   bot2:check:
@@ -357,7 +384,9 @@ tasks:
 
   bot2:service:
     dir: bot2
-    desc: Run the Bot Service
+    desc: Run the Bot Service, with the shipped models and difficulty map unless MODEL_REGISTRY_PATH is set
+    env:
+      MODEL_REGISTRY_PATH: models
     cmds:
       - uv run python -m bot.service
     deps:
@@ -365,9 +394,11 @@ tasks:
 
   bot2:service:dev:
     dir: bot2
-    desc: Run the Bot Service with auto-reload for development
+    desc: Run the Bot Service with auto-reload for development, on 127.0.0.1 only, with the same models and difficulty map
+    env:
+      MODEL_REGISTRY_PATH: models
     cmds:
-      - uv run uvicorn bot.service.bot_service:app --reload --host 0.0.0.0 --port 8080
+      - uv run uvicorn --factory bot.service.__main__:create_app --reload --no-proxy-headers --host 127.0.0.1 --port 8080
     deps:
       - bot2:install
 
@@ -466,8 +497,12 @@ tasks:
   be:vuln:
     dir: backend
     desc: Check backend modules and the Go standard library for known vulnerabilities in code the backend calls (govulncheck)
+    # `go run pkg@version` ignores go.mod, so with an installed Go older than go.mod's toolchain
+    # it builds govulncheck with the oldest Go govulncheck accepts, which cannot load this
+    # module's packages ("package requires newer Go version"). Build it with this module's
+    # toolchain, as be:lint does.
     cmds:
-      - go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   be:check:
     dir: backend

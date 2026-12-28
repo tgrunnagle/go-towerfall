@@ -117,12 +117,14 @@ func (e siemEvents) roomRemoved(room *GameRoom, reason string) {
 	e.emit(siemRoomRemoved, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), attribute.String("reason", reason))
 }
 
-func (e siemEvents) playerJoined(room *GameRoom, player *ConnectedPlayer) {
+// playerJoined reports a join. isSpectator is the role at the join, which the caller passes on as
+// the player may switch it from then on.
+func (e siemEvents) playerJoined(room *GameRoom, playerID string, isSpectator bool) {
 	role := "player"
-	if player.IsSpectator {
+	if isSpectator {
 		role = "spectator"
 	}
-	e.emit(siemPlayerJoined, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), playerIDAttribute(player.ID), attribute.String("role", role))
+	e.emit(siemPlayerJoined, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), playerIDAttribute(playerID), attribute.String("role", role))
 }
 
 func (e siemEvents) playerLeft(room *GameRoom, playerID string) {

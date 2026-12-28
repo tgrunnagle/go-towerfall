@@ -13,6 +13,7 @@ Tests cover:
 import asyncio
 import math
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +94,10 @@ class TestOrchestratorTraining:
 
         assert metadata.format == ModelFormat.SB3
         assert metadata.training_metrics.total_timesteps == 2 * ROLLOUT
-        assert metadata.hyperparameters == config.ppo_config.model_dump()
+        assert metadata.hyperparameters == {
+            **config.ppo_config.model_dump(),
+            "reward": asdict(config.reward_config),
+        }
         assert [
             m.model_id for m in ModelRegistry(config.registry_path).list_models()
         ] == [metadata.model_id]

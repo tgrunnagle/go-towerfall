@@ -12,10 +12,11 @@ const otherTeam = (team) => TEAMS.find(other => other !== team);
 // The error to show for a refused request: the server's own, if it gave one
 const errorOf = (err) => err.response?.data?.error || 'The request failed';
 
-// The "Teams" section of the game page, in a match room with teams: the players of each team, as
-// the newest full update has them, for everybody in the game, and for the game master a button
-// per player that moves it to the other team. The server decides whether a move is allowed now
-// and says why not, as while a round is played.
+// The "Teams" section of the window of bots and teams, in a match room with teams: the players of
+// each team, as the newest full update has them, for everybody in the game, and for the game master
+// a button per player that moves it to the other team. A move during a round waits for the next
+// one, which the panel says at the player, and another move takes it back. The server decides
+// whether a move is allowed and says why not, as for the last player of a team.
 const TeamsPanel = ({ roomId, playerToken, teams, isGameMaster }) => {
   // The IDs of the players whose move runs
   const [running, setRunning] = useState(() => new Set());
@@ -28,7 +29,7 @@ const TeamsPanel = ({ roomId, playerToken, teams, isGameMaster }) => {
     setRunning(ids => new Set(ids).add(player.playerId));
     setError(null);
     try {
-      await setPlayerTeam(roomId, playerToken, player.playerId, otherTeam(player.team));
+      await setPlayerTeam(roomId, playerToken, player.playerId, otherTeam(player.nextTeam ?? player.team));
     } catch (err) {
       setError(errorOf(err));
     }
@@ -40,18 +41,19 @@ const TeamsPanel = ({ roomId, playerToken, teams, isGameMaster }) => {
   };
 
   return (
-    <section className="teams-panel" aria-label="Teams">
+    <section aria-label="Teams">
       {TEAMS.map(team => (
-        <div key={team} className="teams-team">
-          <span className={`teams-title teams-title-${team}`} id={`teams-title-${team}`}>{TEAM_NAMES[team]}:</span>
-          <ul className="teams-list" aria-labelledby={`teams-title-${team}`}>
+        <React.Fragment key={team}>
+          <h3 className={`teams-title-${team}`} id={`teams-title-${team}`}>{TEAM_NAMES[team]}</h3>
+          <ul className="members-list" aria-labelledby={`teams-title-${team}`}>
             {teams.filter(player => player.team === team).map(player => (
               <li key={player.playerId}>
                 <strong>{player.name}</strong>
+                {player.nextTeam && <span>{TEAM_NAMES[player.nextTeam]} next round</span>}
                 {isGameMaster && (
                   <button
                     type="button"
-                    className="btn teams-button"
+                    className="btn"
                     aria-label={`Switch team of ${player.name}`}
                     disabled={running.has(player.playerId)}
                     onClick={(event) => handleSwitch(event, player)}
@@ -62,9 +64,9 @@ const TeamsPanel = ({ roomId, playerToken, teams, isGameMaster }) => {
               </li>
             ))}
           </ul>
-        </div>
+        </React.Fragment>
       ))}
-      {error && <span className="teams-error" role="alert">{error}</span>}
+      {error && <p className="error" role="alert">{error}</p>}
     </section>
   );
 };

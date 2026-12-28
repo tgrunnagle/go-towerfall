@@ -12,6 +12,7 @@ Tests cover:
 - A bot in a room with map rotation, which knows the blocks of the current map only
 - Bots fighting on a map with jump pads and spikes, which they do not know
 - Neural network bots in a live room, each deciding at its model's interval
+- Bots spawned by difficulty, which play the entries of a difficulty map
 - Graceful shutdown of BotManager with active bots
 
 AC numbers refer to issue #168, except where a test names another.
@@ -31,7 +32,7 @@ import httpx
 import pytest
 import websockets
 
-from bot.bots import LIVE_RULE_BASED_CONFIG, RuleBasedBot
+from bot.bots import LIVE_RULE_BASED_CONFIG, RuleBasedBot, RuleBasedBotRunner
 from bot.client import ClientMode, GameClient
 from bot.geometry import wrapped_displacement
 from bot.models import GameState
@@ -53,13 +54,17 @@ def _game_client(manager: BotManager, bot_id: str) -> GameClient:
     return client._client
 
 
+def _ws_url(server_url: str) -> str:
+    return server_url.replace("http://", "ws://") + "/ws"
+
+
 @asynccontextmanager
-async def _bot_service(server_url: str) -> AsyncGenerator[httpx.AsyncClient]:
-    """The HTTP API of a Bot Service for the game server."""
-    manager = BotManager(
-        registry=None,
-        http_url=server_url,
-        ws_url=server_url.replace("http://", "ws://") + "/ws",
+async def _bot_service(
+    server_url: str, manager: BotManager | None = None
+) -> AsyncGenerator[httpx.AsyncClient]:
+    """The HTTP API of a Bot Service for the game server, by default without models."""
+    manager = manager or BotManager(
+        registry=None, http_url=server_url, ws_url=_ws_url(server_url)
     )
     app.dependency_overrides[get_bot_manager] = lambda: manager
     try:
@@ -740,7 +745,7 @@ class TestRuleBasedBotFights:
         """Let two bots walk toward each other once, in a room of their own.
 
         The first bot sees no enemy, so it walks to the centre; the second then
-        spawns 300 px away from it, at either spawn point.
+        spawns 80 or 200 px to a side of it, at one of the spawn points.
         """
         async with GameClient(http_url=server_url, mode=ClientMode.REST) as host:
             room = await self._create_room(host, "BotRate")
@@ -1221,6 +1226,152 @@ class TestNeuralNetBotDecisionInterval:
         print(f"model predictions over {self.WINDOW_SEC:.0f} s: {counts}")
         assert counts["TwelveTicks"] <= 21, counts
         assert counts["Unchanged"] >= 40, counts
+
+
+@pytest.mark.integration
+class TestDifficultyBots:
+    """Bots spawned by difficulty in a live room (issue #489)."""
+
+    @requires_server
+    async def test_each_difficulty_plays_its_entry(
+        self, server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC1.1: easy plays the rule-based bot with the map's aim error, and hard the
+        model it names. Both join with their mark, and GET /bots says what they play."""
+        registry = ModelRegistry(tmp_path)
+        model_id = add_sb3_model(registry)
+        difficulty_map = tmp_path / "difficulties.yaml"
+        difficulty_map.write_text(
+            f"""
+easy: {{bot_type: rule_based, rule_based: {{aim_error_deg: 12}}}}
+medium: {{bot_type: rule_based}}
+hard: {{bot_type: neural_network, model_id: {model_id}}}
+""",
+            encoding="utf-8",
+        )
+        manager = BotManager(
+            registry,
+            http_url=server_url,
+            ws_url=_ws_url(server_url),
+            difficulty_map_path=difficulty_map,
+        )
+        predictions = _count_predictions(manager, model_id, monkeypatch)
+
+        async with (
+            httpx.AsyncClient(base_url=server_url) as http,
+            _bot_service(server_url, manager) as service,
+        ):
+            room = await _create_free_play_room(http, "BotDifficulty")
+            bot_ids = []
+            for config in (
+                {"difficulty": "easy", "player_name": "Robot"},
+                {"difficulty": "hard", "player_name": "Robot"},
+                {"bot_type": "rule_based", "player_name": "Robot"},
+            ):
+                response = await service.post(
+                    "/bots/spawn",
+                    json={
+                        "room_code": room["roomCode"],
+                        "room_password": room["roomPassword"],
+                        "bot_config": config,
+                    },
+                )
+                assert response.status_code == 200, response.text
+                bot_ids.append(response.json()["bot_id"])
+
+            state = await http.get(
+                f"/api/rooms/{room['roomId']}/state",
+                headers={"X-Player-Token": room["playerToken"]},
+            )
+            objects = state.json()["objectStates"].values()
+            names = {o["name"] for o in objects if o["objectType"] == "player"}
+            assert names == {"Host", "Robot (E)", "Robot (H)", "Robot"}
+
+            keys = ("bot_type", "model_id", "difficulty", "player_name")
+            listed = (await service.get("/bots")).json()
+            assert [[bot[key] for key in keys] for bot in listed] == [
+                ["rule_based", None, "easy", "Robot (E)"],
+                ["neural_network", model_id, "hard", "Robot (H)"],
+                ["rule_based", None, None, "Robot"],
+            ]
+
+            easy = manager._bots[bot_ids[0]].client
+            assert easy is not None
+            assert isinstance(easy.runner, RuleBasedBotRunner)
+            assert easy.runner.config == replace(
+                LIVE_RULE_BASED_CONFIG, aim_error_deg=12.0
+            )
+            # Nothing but the hard bot asks the model
+            async with asyncio.timeout(10):
+                while not predictions.times:
+                    await asyncio.sleep(0.05)
+
+
+@pytest.mark.integration
+class TestShippedDifficultyBots:
+    """The shipped models play the difficulties a game master picks."""
+
+    @requires_server
+    async def test_each_difficulty_plays_its_shipped_model(
+        self, server_url: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC2: with the shipped registry and difficulty map, a bot added as easy,
+        medium or hard joins a live room with its mark and plays that difficulty's
+        shipped model, which it asks for actions."""
+        shipped = Path(__file__).parents[2] / "models"
+        manager = BotManager(
+            ModelRegistry(shipped),
+            http_url=server_url,
+            ws_url=_ws_url(server_url),
+            difficulty_map_path=shipped / "difficulties.yaml",
+        )
+        expected = {model.model_id: model.difficulty for model in manager.list_models()}
+        assert set(expected.values()) == {"easy", "medium", "hard"}
+        predictions = {
+            model_id: _count_predictions(manager, model_id, monkeypatch)
+            for model_id in expected
+        }
+
+        async with (
+            httpx.AsyncClient(base_url=server_url) as http,
+            _bot_service(server_url, manager) as service,
+        ):
+            room = await _create_free_play_room(http, "ShippedDifficulty")
+            for difficulty in ("easy", "medium", "hard"):
+                response = await service.post(
+                    "/bots/spawn",
+                    json={
+                        "room_code": room["roomCode"],
+                        "room_password": room["roomPassword"],
+                        "bot_config": {
+                            "difficulty": difficulty,
+                            "player_name": "Robot",
+                        },
+                    },
+                )
+                assert response.status_code == 200, response.text
+
+            state = await http.get(
+                f"/api/rooms/{room['roomId']}/state",
+                headers={"X-Player-Token": room["playerToken"]},
+            )
+            objects = state.json()["objectStates"].values()
+            names = {o["name"] for o in objects if o["objectType"] == "player"}
+            assert names == {"Host", "Robot (E)", "Robot (M)", "Robot (H)"}
+
+            listed = (await service.get("/bots")).json()
+            assert [
+                [bot["difficulty"], bot["bot_type"], expected[bot["model_id"]]]
+                for bot in listed
+            ] == [
+                ["easy", "neural_network", "easy"],
+                ["medium", "neural_network", "medium"],
+                ["hard", "neural_network", "hard"],
+            ]
+
+            async with asyncio.timeout(10):
+                while not all(p.times for p in predictions.values()):
+                    await asyncio.sleep(0.05)
 
 
 @pytest.mark.integration

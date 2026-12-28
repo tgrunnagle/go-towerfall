@@ -39,7 +39,8 @@ The backend is a multiplayer game server that:
 ```
 backend/
 ├── main.go                           # Entry point: reads the environment variables (TRAINING_STEP_API_ENABLED, RATE_LIMIT_PROXY_HOPS,
-│                                     #   BACKEND_PEERS_HOST, OTEL_EXPORTER_OTLP_ENDPOINT), builds the server, serves the routes
+│                                     #   BACKEND_PEERS_HOST, OTEL_EXPORTER_OTLP_ENDPOINT), builds the server, serves the routes,
+│                                     #   with peers also the room directory on port 4002
 ├── go.mod / go.sum                   # Go module (go-ws-server)
 ├── Dockerfile                        # Container configuration
 └── pkg/
@@ -51,6 +52,7 @@ backend/
     │   ├── settings.go               # A room's settings and its optional features
     │   ├── settings_handlers.go      # The game master's endpoints: settings, pause, resume and teams
     │   ├── game_master.go            # Who the room's game master is, and when the role passes on
+    │   ├── role_switch.go            # A person switches between playing and spectating
     │   ├── bot_lists.go              # Lists of a room's bots and of the bot models, from the Bot Service
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
@@ -58,6 +60,7 @@ backend/
     │   ├── message_handlers.go       # WebSocket message routing & event processing
     │   ├── room_manager.go           # Room registry and lookup
     │   ├── peers.go                  # Finds the pod that holds a room, and passes requests on to it
+    │   ├── room_directory.go         # What the pod knows about which peer owns which rooms, and the rounds that copy it from the peers
     │   ├── object_manager.go         # Game object lifecycle management
     │   ├── event_manager.go          # Event subscription and dispatch
     │   ├── siem_events.go            # The SIEM events: names, attributes, how one is emitted, the limit of deaths
@@ -76,7 +79,7 @@ backend/
     │   │   ├── teams.go              # A player's team, and CanHarm(): who can harm whom
     │   │   ├── player_game_object.go # Player entity with input/combat
     │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
-    │   │   ├── action_counts.go      # Stomp kills, catches, shots and dashes per player
+    │   │   ├── action_counts.go      # Stomp kills, catches, shots, dashes and pickups per player
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
     │   │   ├── player_jump.go        # Jump and wall jump
     │   │   ├── player_catch.go       # Arrow catch: window, cooldown

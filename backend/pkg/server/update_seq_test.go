@@ -32,7 +32,7 @@ func TestGameUpdate_SeqFollowsStates(t *testing.T) {
 	t.Parallel()
 	const ticks, fulls = 300, 100
 	s := NewServer()
-	room, player, err := NewGameWithPlayerAndTrainingConfig("room", "player", "meta/default.json", nil, nil, WithClock(&countingClock{}))
+	room, player, err := NewGameWithPlayerAndTrainingConfig("room", "player", "testdata/flat.json", nil, nil, WithClock(&countingClock{}))
 	if err != nil {
 		t.Fatal(err)
 	}

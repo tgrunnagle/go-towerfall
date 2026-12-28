@@ -491,7 +491,8 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
     Two rooms on random states play seeded random actions and the agent's held
     controls; deaths and kills end some one-life episodes and the time limit the
     rest. The episodes' wall time (`t`) is left out, and so is their `scenario`,
-    newer than the digests, which is checked to be the default room settings'.
+    newer than the digests, which is checked to be the default room settings', and the
+    newer pickup counts, which are 0.
     """
     server = FakeTrainingServer(seed=3)
     server.random_states = True
@@ -521,6 +522,8 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
         for info in infos:
             if "episode" in info:
                 info["episode"].pop("t")
+                assert info["episode"].pop("arrow_pickups") == 0
+                assert info["episode"].pop("item_pickups") == 0
                 assert info["episode"].pop("scenario") == {
                     "map": "default",
                     "item_drops": False,
@@ -541,26 +544,44 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
             ]
         )
     env.close()
-    record.append(server.step_requests())
+    record.append(round_floats(server.step_requests()))
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
+def round_floats(value: Any) -> Any:
+    """`value` with every float rounded to 6 places, as the observations are.
+
+    A click's coordinates come from `math.sin` and `math.cos`, whose last bit
+    differs between C libraries (macOS and glibc), so unrounded they would make the
+    digest platform-specific.
+    """
+    if isinstance(value, float):
+        return round(value, 6)
+    if isinstance(value, dict):
+        return {key: round_floats(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [round_floats(item) for item in value]
+    return value
+
+
 ONE_DECISION_STEP_DIGEST = (
-    "8e0dcb18b04643838dae3d383b4e2549f20e54dfffb139f995f70cdea92f5024"
+    "a7d680d0a10bf4b9f1eb2eca40f988813b7d4842bf9c6f6fcc642a8ab8fd68e0"
 )
 """`scripted_run_digest` of `SteppedVecEnv` with one decision step. It was taken
 before decision steps (commit 0c381da), again when the observation grew to 573
 values, and again when arrows gained `enemy` (581 values, #459);
-ZERO_OBSERVATION_DIGEST shows that only the observations changed then."""
+ZERO_OBSERVATION_DIGEST shows that only the observations changed then. All three
+digests were re-taken, from code that still gave the earlier ones on Linux, when the
+step requests' floats were first rounded (`round_floats`)."""
 
 WITHOUT_ENEMY_DIGEST = (
-    "e4c033bea487e65b41338bbb5c41e12612c8caecb5ba3696b33a6b52da301d49"
+    "573e800f6464a36b3590f5804e44c8a0084cd4afcbc6c5259e11b1a8ee4f5a9e"
 )
 """`scripted_run_digest` of the 573-value observation, before arrows gained `enemy`
 (#459). The 581-value observation with every `enemy` value left out gives it."""
 
 ZERO_OBSERVATION_DIGEST = (
-    "54cd0fc5587d643f2c7a09bc6e2e0129b2bbcc903f547c4aed952fda7e7979b9"
+    "6ee0ea18920898b91c08ea2f99ddc1cbbffc1137a96262b1c854c193291647bf"
 )
 """`scripted_run_digest` with every observation replaced by 282 zeros. The builder of
 282 values (commit da791cc) gives the same hash, so the requests, rewards, dones and
@@ -1032,6 +1053,19 @@ class TestServerWithOldPlayerStats:
             env.step(idle_actions(2))
         env.close()
 
+    def test_stats_without_pickups_raise(self) -> None:
+        """AC2.3 of #461: a server that counts the other actions but no pickups."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2)
+        env.reset()
+        server.malform_next_step = "no_pickup_stats"
+        with pytest.raises(
+            SteppedEnvError,
+            match="room-0.*without arrowPickups, itemPickups: .* predates them",
+        ):
+            env.step(idle_actions(2))
+        env.close()
+
 
 class TestSteppedVecEnvRewards:
     """Rewards and episode counts come from the step's player stats."""
@@ -1285,6 +1319,71 @@ class TestOneLifeEpisode:
         assert (episode["catches"], episode["shots"], episode["dashes"]) == (0, 0, 0)
         env.close()
 
+    def test_items_arrows_and_landings_are_rewarded(self) -> None:
+        """#461, #506: the rooms score the agent's item pickups, the arrows it holds and
+        its arrows that land beside it, and an episode's info counts its pickups."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=1,
+            reward_config=RewardConfig(
+                timestep_penalty=0.0,
+                item_pickup_reward=0.1,
+                arrows_held_reward=0.05,
+                self_landing_penalty=-0.02,
+            ),
+            termination_config=TerminationConfig.one_life(max_timesteps=6),
+        )
+        for _ in range(2):  # The second episode is scored as the first
+            server.agent_state = {"ac": 2}
+            server.extra_objects[0] = {}
+            env.reset()
+            agent = env.game_state(0).players[env.agent_id(0)]
+
+            def lie(grounded: bool, agent: PlayerState = agent) -> None:
+                """Put the agent's arrow 40 px beside it, in flight or lying."""
+                server.extra_objects[0] = {
+                    "shot": {
+                        "id": "shot",
+                        "objectType": "arrow",
+                        "x": agent.x - 40,
+                        "y": agent.y,
+                        "dx": 0.0,
+                        "dy": 0.0 if grounded else 300.0,
+                        "ag": grounded,
+                        "own": env.agent_id(0),
+                    }
+                }
+
+            rewards = []
+
+            def step() -> list[dict[str, Any]]:
+                _, reward, _, infos = env.step(idle_actions(1))
+                rewards.append(float(reward[0]))
+                return infos
+
+            server.count_agent_action(0, "arrowsShot")
+            server.agent_state = {"ac": 1}
+            lie(grounded=False)
+            step()
+            lie(grounded=True)
+            step()
+            server.count_agent_action(0, "arrowPickups")
+            server.agent_state = {"ac": 2}
+            server.extra_objects[0] = {}
+            step()
+            server.count_agent_action(0, "itemPickups")
+            step()
+            server.agent_state = {"ac": 4}
+            step()
+            infos = step()
+
+            assert rewards == pytest.approx([-0.05, -0.02, 0.05, 0.1, 0, 0])
+            episode = infos[0]["episode"]
+            assert (episode["arrow_pickups"], episode["item_pickups"]) == (1, 1)
+            assert episode["r"] == pytest.approx(sum(rewards))
+        env.close()
+
     def test_kills_after_the_first_in_its_last_step_earn_nothing(self) -> None:
         """A multi-tick step can kill the respawned opponent again; one kill counts.
 
@@ -1516,6 +1615,14 @@ class TestFreeForAll:
                 FakeTrainingServer(),
                 extra_opponents=[RecordingOpponent()],
                 termination_config=TerminationConfig.last_one_standing(1, 100),
+            )
+
+    def test_whole_team_needs_a_teammate(self) -> None:
+        with pytest.raises(ValueError, match="whole_team needs a teammate"):
+            make_env(
+                FakeTrainingServer(),
+                extra_opponents=[RecordingOpponent()],
+                termination_config=TerminationConfig.last_team_standing(2, 100),
             )
 
 

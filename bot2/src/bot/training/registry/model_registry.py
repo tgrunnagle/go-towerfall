@@ -22,6 +22,7 @@ from bot.training.registry.model_metadata import (
     ModelMetadata,
     NetworkArchitecture,
     OpponentEvaluation,
+    RecipeVersion,
     TrainingMetrics,
 )
 from bot.training.registry.storage_backend import StorageBackend
@@ -30,6 +31,19 @@ if TYPE_CHECKING:
     from gymnasium import spaces
     from stable_baselines3 import PPO
     from stable_baselines3.common.type_aliases import GymEnv
+
+
+def _no_learning(_progress_remaining: float) -> float:
+    """The learning-rate schedule of a model loaded for inference only."""
+    return 0.0
+
+
+_INFERENCE_SCHEDULES: dict[str, object] = {
+    "learning_rate": 0.0,
+    "lr_schedule": _no_learning,
+}
+"""What `get_sb3_model` puts in place of a checkpoint's learning-rate schedules when
+the model is loaded without an env, instead of unpickling them."""
 
 
 class ModelNotFoundError(Exception):
@@ -230,6 +244,7 @@ class ModelRegistry:
         decision_ticks: int = DEFAULT_TICKS_PER_STEP,
         difficulty: Difficulty | None = None,
         champion: int | None = None,
+        recipe: RecipeVersion | None = None,
     ) -> str:
         """Register a Stable-Baselines3 PPO model in the registry.
 
@@ -256,6 +271,7 @@ class ModelRegistry:
                 decision interval in 20 ms ticks (1 to 50)
             difficulty: The difficulty of a champion (easy, medium or hard)
             champion: A champion's number within its difficulty, from 0
+            recipe: The recipe that trained the model, if it was versioned
 
         Returns:
             The assigned model_id
@@ -306,6 +322,7 @@ class ModelRegistry:
                 decision_ticks=decision_ticks,
                 difficulty=difficulty,
                 champion=champion,
+                recipe=recipe,
             )
 
             # Metadata is validated above, before anything is written. If
@@ -447,7 +464,10 @@ class ModelRegistry:
         Args:
             model_id: Unique model identifier
             env: Optional environment (a VecEnv or a gymnasium env) to attach,
-                so the loaded model can continue training with `learn()`
+                so the loaded model can continue training with `learn()`.
+                Without one the model is for inference: its learning-rate
+                schedules are not unpickled, so a checkpoint whose schedule is an
+                object of training code loads where that code cannot be imported
             device: Device to load the model onto ("auto" picks CUDA if present)
             seed: Seeds the global random generators and the env, as a new
                 model's seed does. None leaves them alone: the seed the model
@@ -477,7 +497,17 @@ class ModelRegistry:
         checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
         if not checkpoint_path.is_file():
             raise ModelFileMissingError(model_id, checkpoint_path)
-        model = PPO.load(checkpoint_path, env=env, device=device, seed=seed)
+        # A model loaded without an env cannot learn, so its learning-rate schedules
+        # are not unpickled: the lineup trainer's schedule is an object of training
+        # code, which the Bot Service's image cannot import.
+        custom_objects = None if env is not None else _INFERENCE_SCHEDULES
+        model = PPO.load(
+            checkpoint_path,
+            env=env,
+            device=device,
+            seed=seed,
+            custom_objects=custom_objects,
+        )
         check_model_spaces(
             f"Model '{model_id}'",
             _sb3_observation_size(model.observation_space),

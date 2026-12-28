@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// A player that stands on the ground of the default map
+	// A player that stands on the ground of the flat test map
 	groundY = 540.0
 	// The fastest fall, in px/s, and how far it goes in one tick
 	fastestFall     = constants.MaxVelocityMetersPerSec * constants.PxPerMeter

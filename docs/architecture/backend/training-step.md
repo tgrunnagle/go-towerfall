@@ -11,8 +11,8 @@
 > [`backend/pkg/server/room_manager.go`](../../../backend/pkg/server/room_manager.go)
 >
 > **Related**: [HTTP API](http-api.md), [Bot players and the Bot Action API](bot-api.md),
-> [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment, reward and
-> termination](../bot/gym.md)
+> [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment and
+> reward](../bot/gym.md), [Termination, match formats and outcomes](../bot/termination.md)
 
 ## Training Step API
 
@@ -56,7 +56,7 @@ Response:
       "lava": { "startMs": 41000, "endMs": 61000, "fromY": 640, "toY": -40 },
       "cloaked": { "<playerId>": { "clk": true } },
       "playerStats": {
-        "<playerId>": { "kills": 0, "deaths": 0, "stompKills": 0, "catches": 0, "arrowsShot": 0, "dashes": 0 }
+        "<playerId>": { "kills": 0, "deaths": 0, "stompKills": 0, "catches": 0, "arrowsShot": 0, "dashes": 0, "arrowPickups": 0, "itemPickups": 0 }
       }
     },
     { "roomId": "…", "errorCode": "not_found", "error": "room not found" }
@@ -64,7 +64,8 @@ Response:
 }
 ```
 
-**Per room**, in request order and one after another:
+**Per room**, with the rooms of a request stepped and encoded concurrently and answered in request
+order:
 1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken`
    must be the token of the player who created the room, the one `POST /api/createGame` returned
    (`forbidden`); a player that joined the room cannot step it. The room must be a stepped room;
@@ -92,8 +93,13 @@ counts as a death and as nobody's kill. The player's game object counts the rest
 the server applies the action: `stompKills` (the kills that were stomps; a kill by a
 [blast](items.md#item) is not one), `catches` (arrows caught, also when the player had no room for
 them), `arrowsShot` (arrows fired, [special arrows](arrows.md#arrow) included; a cancelled or
-broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one
-is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
+broken shot fires none, and a dropped arrow is not shot), `dashes` (dashes started; a refused one
+is not), `arrowPickups` and `itemPickups`. An **arrow pickup** is the player taking a loose arrow
+lying in the room, or one a magnet dropped, into its quiver, which it does only while it holds fewer
+than 4 arrows; a catch is not one, and neither is a recall arrow that comes back. An **item pickup**
+is the player taking an [item](items.md#item) other than a hot potato from the room; an item that it
+leaves where it is, such as a second shield, does not count. `/api/rooms/{id}/stats` reports only
+`kills` and `deaths`.
 
 **Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and
 a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd`, `ccd` and `fx`
@@ -163,7 +169,7 @@ update).
 **Teams in a stepped room:** a stepped room created with `teams` has two [teams](matches.md#matches)
 and no rounds, so a training client can put a teammate beside its agent. Its creator is on team 1.
 Each player who joins goes to the team its join names (`team` on `POST /api/joinGame`), or without
-one to the smaller team, and to team 1 if both have as many (`smallerTeam()`, in `addPlayer`). A
+one to the smaller team, and to team 1 if both have as many (`smallerTeam()`, in `newPlayerObject`). A
 reset keeps every player's team, and each player's state carries `team` in step and reset results.
 Nobody switches or is moved: `setTeamLocked()` refuses every change of team in a stepped room, so a
 player's `SwitchTeam` is dropped as any refused switch is, and the game master's move answers 409

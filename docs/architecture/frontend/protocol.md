@@ -22,9 +22,8 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, mapRotation, suddenDeath, teams, itemDrops, itemKinds?, itemDropIntervalSec?, disabledFeatures?}`; `disabledFeatures` only when an optional feature is off | `{success, roomId, playerId, playerToken, roomCode, roomName, roomPassword, canvasSizeX, canvasSizeY}`, or `{success, error}` (see Creating and joining under [HTTP API](../backend/http-api.md#http-api)) |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{success, roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}`, or `{success, isSpectator, error}` (`isSpectator` false) (see Creating and joining under [HTTP API](../backend/http-api.md#http-api)) |
 | `listBots(roomId, playerToken)` | GET `/api/rooms/{id}/bots` | `X-Player-Token` | `{success, bots: [{botId, playerName}]}`; returns `bots` |
-| `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{botType, modelId?, playerName}` | `{success, botId}` |
+| `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{difficulty, playerName}`, with `easy`, `medium` or `hard` | `{success, botId}` |
 | `removeBot(roomId, playerToken, botId)` | DELETE `/api/rooms/{id}/bots/{botId}` | `X-Player-Token` | `{success}` |
-| `getBotModels()` | GET `/api/botModels` | - | `{models: [{modelId, generation}]}`; returns `models` |
 | `changeSettings(roomId, playerToken, settings)` | PUT `/api/rooms/{id}/settings` | `X-Player-Token`, the whole settings as a full update carries them, and `mapType?` to choose a new map | `{success}` |
 | `pauseMatch(roomId, playerToken)` | POST `/api/rooms/{id}/pause` | `X-Player-Token` | `{success}` |
 | `resumeMatch(roomId, playerToken)` | POST `/api/rooms/{id}/resume` | `X-Player-Token` | `{success}` |
@@ -64,6 +63,7 @@ takes the connection to the pod that holds the room (see
 | `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see [Aim](engine.md#aim-aimjs)) | GameModule.js `sendDirection()` |
 | `SwitchTeam` | `{}`, when the current player presses T or the controller's View while it may switch teams (see [Match score](effects.md#match-score-matchscorejs)) | GameModule.js `switchTeam()` |
 | `ItemVote` | `{kind}`, a candidate of the item vote, when a dead player presses 1 to 3 or D-pad left, up or right while the vote is open (see [Items](objects.md#items)) | GameModule.js `voteForItem()` |
+| `SetSpectator` | `{isSpectator}`, the other role, when the Spectate or Play button is clicked (see [GameWrapper](react-app.md#gamewrapper-componentsgamewrapperjs)) | GameModule.js `switchRole()` |
 | `ExitGame` | `{}` | GameModule.js `exitGame()` |
 
 **Server -> Client:**
@@ -72,9 +72,9 @@ takes the connection to the pod that holds the room (see
 |------|---------|
 | `RejoinGameResponse` | Auth confirmation, room and player info, and the theme (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)); payload in [WebSocket protocol](../backend/websocket.md#websocket-protocol) |
 | `GameState` | Object states + events + training info or match + room effects, numbered by `seq` (see [Order of updates](#order-of-updates)). A full update also carries `mapTheme` (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects and the item vote (see [Items](objects.md#items)), the countdown of a round (see [Match score](effects.md#match-score-matchscorejs)) and the lava (see [Lava](effects.md#lava-lavajs)) |
-| `Spectators` | `{spectators}`, the names of the room's spectators ([WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
+| `Spectators` | `{seq, spectators}`, the names of the room's spectators and the number of this list ([WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
 | `ExitGameResponse` | Exit confirmation |
-| `ErrorMessage` | `{message}`, such as "Room not found", which the page shows (`handleErrorMessage()`; see [WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
+| `ErrorMessage` | `{message}`, such as "Room not found", which the page shows through `onError` until a successful rejoin clears it (`handleErrorMessage()`; see [WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
 
 ### Order of updates
 
@@ -90,8 +90,11 @@ read the states. `GameStateManager` never goes back to an older state:
   remove an object a newer message added.
 - The theme follows the newest full update that carried `mapTheme`, so a late full update of a map
   the room has left changes neither the blocks nor the theme.
-- The game master follows the newest full update, which carries `gameMasterId` unless the room has
-  none (see [GamePage](react-app.md#gamepage-pagesgamepagejs)). So do the teams of the Teams section, from its `scores`.
+- The game master follows the newest full update, which carries `gameMasterId` and `gameMasterName`
+  unless the room has none (see [GamePage](react-app.md#gamepage-pagesgamepagejs)). So do the teams of the Teams section, from its `scores`.
+- Whether this person spectates follows the newest full update too: it does while that has no player
+  object with its ID. After a lost connection the page keeps the role until the next one.
+- `Spectators` lists have a `seq` of their own, and one older than the list shown is ignored.
 - `trainingInfo` and `match` each follow the newest message that carried them. A full update
   without `match`, not older than the match shown, means the room switched to free play: the client
   drops `match` and what hangs on it (the lava, the countdown, the item vote, the replay and the kill
@@ -118,5 +121,6 @@ Game session data passed as query parameters (survives page refresh):
       &trainingMode=...&tickMultiplier=...&maxGameDurationSec=...&maxKills=...
 ```
 
-A created game's URL has no `isSpectator`. The training parameters are added by a join only when
+A created game's URL has no `isSpectator`. It is the role at the join, and counts only until the
+first full update says what the role is now. The training parameters are added by a join only when
 the response has them.

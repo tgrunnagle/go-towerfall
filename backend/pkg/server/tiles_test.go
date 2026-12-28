@@ -28,7 +28,7 @@ func addSpikes(room *GameRoom, id string, x, y float64) {
 	room.addObject(game_objects.NewSpikesGameObject(id, x, y, tileSize, tileSize))
 }
 
-// tileRoom returns a room on the default map whose two first players are dead for good, with a
+// tileRoom returns a room on the flat test map whose two first players are dead for good, with a
 // player "player" at rest at (x, y).
 func tileRoom(t *testing.T, x, y float64, opts ...RoomOption) (*GameRoom, *simclock.ManualClock, *game_objects.PlayerGameObject) {
 	t.Helper()

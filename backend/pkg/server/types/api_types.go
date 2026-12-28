@@ -46,6 +46,13 @@ type ItemVoteRequest struct {
 	Kind string `json:"kind"` // One of the candidates of the vote
 }
 
+// SetSpectatorRequest asks for the role of its sender
+type SetSpectatorRequest struct {
+	// IsSpectator is true to spectate and false to play. Without it, nil, the request asks for
+	// nothing and is dropped
+	IsSpectator *bool `json:"isSpectator"`
+}
+
 type PlayerClickRequest struct {
 	X      float64 `json:"x"`      // Click position X
 	Y      float64 `json:"y"`      // Click position Y
@@ -86,9 +93,12 @@ type GameUpdate struct {
 	// its ID. The rest of the update is the truth, for spectators only: send a player what For
 	// returns
 	Cloaked map[string]map[string]interface{} `json:"-"`
-	// GameMasterID is the ID of the player who may manage the room's bots. Every full update has
-	// it, and leaves it out while the room has none; other updates always leave it out
+	// GameMasterID is the ID of the player or spectator who may manage the room's bots. Every full
+	// update has it, and leaves it out while the room has none; other updates always leave it out
 	GameMasterID string `json:"gameMasterId,omitempty"`
+	// GameMasterName is the name that the game master joined with, in every update that has
+	// GameMasterID and in no other. A spectator has no state in ObjectStates that would tell it
+	GameMasterName string `json:"gameMasterName,omitempty"`
 	// Settings are the room's settings. Every full update of a room that is not a training room
 	// has them; other updates, and every update of a training room, leave them out
 	Settings *RoomSettings `json:"settings,omitempty"`
@@ -270,6 +280,9 @@ type MatchScore struct {
 	Name     string `json:"name"`
 	// Team is the player's team, 1 or 2, in a room with teams, and left out in other rooms
 	Team int `json:"team,omitempty"`
+	// NextTeam is the team the player goes to at the start of the next round, and left out when it
+	// stays on its team
+	NextTeam int `json:"nextTeam,omitempty"`
 	// Wins are those of the player, or in a room with teams those of its team
 	Wins int `json:"wins"`
 }
@@ -282,7 +295,11 @@ type TrainingStateInfo struct {
 	TickMultiplier float64 `json:"tickMultiplier"` // Current tick speed multiplier
 }
 
+// SpectatorUpdate names the spectators of a room
 type SpectatorUpdate struct {
+	// Seq grows with each list of the room, from 1. Lists can arrive in another order than they
+	// were read in, and of two the one with the higher Seq is newer
+	Seq        int64    `json:"seq"`
 	Spectators []string `json:"spectators"`
 }
 

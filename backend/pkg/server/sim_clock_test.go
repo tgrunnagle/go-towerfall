@@ -17,7 +17,7 @@ func newManualClockRoom(t *testing.T, trainingOptions *TrainingOptions, opts ...
 	t.Helper()
 	clock := simclock.NewManualClock()
 	opts = append([]RoomOption{WithClock(clock)}, opts...)
-	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, trainingOptions, opts...)
+	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", nil, trainingOptions, opts...)
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestIsTrainingComplete_ManualClock_UsesSimTime(t *testing.T) {
 	t.Parallel()
 
 	clock := simclock.NewManualClock()
-	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{
+	room, err := NewGameRoomWithTrainingConfig("test-id", "test-room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{
 		Enabled:            true,
 		MaxGameDurationSec: 60,
 	}, WithClock(clock))
@@ -316,7 +316,7 @@ func TestGameRoom_DifferentSeeds_VarySpawn(t *testing.T) {
 
 	firstSpawn := func(seed int64) (float64, float64) {
 		t.Helper()
-		room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", WithSeed(seed))
+		room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", WithSeed(seed))
 		if err != nil {
 			t.Fatalf("Failed to create room: %v", err)
 		}
@@ -352,13 +352,13 @@ func TestNewGameRoom_DefaultConstructors_UseWallClock(t *testing.T) {
 		build func() (*GameRoom, error)
 	}{
 		{name: "NewGameRoom", build: func() (*GameRoom, error) {
-			return NewGameRoom("id", "room", "PASSWORD", "ABCD", "meta/default.json")
+			return NewGameRoom("id", "room", "PASSWORD", "ABCD", "testdata/flat.json")
 		}},
 		{name: "NewGameRoomWithTickConfig", build: func() (*GameRoom, error) {
-			return NewGameRoomWithTickConfig("id", "room", "PASSWORD", "ABCD", "meta/default.json", &TickConfig{TickMultiplier: 2})
+			return NewGameRoomWithTickConfig("id", "room", "PASSWORD", "ABCD", "testdata/flat.json", &TickConfig{TickMultiplier: 2})
 		}},
 		{name: "NewGameRoomWithTrainingConfig", build: func() (*GameRoom, error) {
-			return NewGameRoomWithTrainingConfig("id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{Enabled: true})
+			return NewGameRoomWithTrainingConfig("id", "room", "PASSWORD", "ABCD", "testdata/flat.json", nil, &TrainingOptions{Enabled: true})
 		}},
 	}
 
@@ -379,7 +379,7 @@ func TestNewGameRoom_DefaultConstructors_UseWallClock(t *testing.T) {
 func TestNewGameRoom_NilClock_ReturnsError(t *testing.T) {
 	t.Parallel()
 
-	if _, err := NewGameRoom("id", "room", "PASSWORD", "ABCD", "meta/default.json", WithClock(nil)); err == nil {
+	if _, err := NewGameRoom("id", "room", "PASSWORD", "ABCD", "testdata/flat.json", WithClock(nil)); err == nil {
 		t.Error("NewGameRoom with a nil clock returned no error")
 	}
 }
@@ -388,7 +388,7 @@ func TestGameRoomHandle_ManualClock_ShotArrowUsesRoomClock(t *testing.T) {
 	t.Parallel()
 
 	clock := simclock.NewManualClock()
-	room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", WithClock(clock))
+	room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "testdata/flat.json", WithClock(clock))
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}

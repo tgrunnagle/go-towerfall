@@ -183,7 +183,7 @@ the holder.
 
 **Cloak:** for 6 s of sim time from the tick that took it, the other players do not get where its
 holder is, or what it does. The server leaves that out of what it sends to a player's own connection
-and token, so a changed client shows no more. That does not cover a second connection as a spectator
+and token, so a changed client shows no more. That does not cover a player who spectates
 (see below).
 - **Shimmer**: the place that the others get. It is where the holder was at the end of the tick that
   took the cloak, and from then on it is renewed once a second (`CloakShimmerIntervalSec`), at the
@@ -196,7 +196,9 @@ and token, so a changed client shows no more. That does not cover a second conne
 - **Who gets what**: the holder and spectators get the true state, and every other player the hidden
   one. Of two cloaked players each gets its own true state and the other's hidden one. A spectator
   could tell a player where the holder is, and a changed client can join as one by itself, with the
-  room code and password that every player has. That is accepted.
+  room code and password that every player has. A player can also spectate for a moment on its own
+  connection ([role switch](rooms.md#role-switch)), at the price of its place in the round or a
+  respawn. That is accepted.
 - **Ways out**: updates for events, full updates and `GET /api/rooms/{id}/state` all do this. An
   update holds the true states, and the hidden ones of the cloaked players in `Cloaked`, read in the
   same hold of the simulation lock. `GameUpdate.For(playerID)` makes what one player may see of it.

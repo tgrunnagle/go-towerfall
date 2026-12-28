@@ -64,6 +64,7 @@ def make_trainer(
     record_dir: Path | None = None,
     fail_worker: int | None = None,
     fail_at_step: int = 1,
+    server_url: str | list[str] = "http://fake",
     **options: Any,
 ) -> LineupTrainer:
     """A trainer on the test registry in tmp_path, with the fake game."""
@@ -74,7 +75,7 @@ def make_trainer(
         load_spec(spec or write_spec(tmp_path / "spec.yaml")),
         registry_path=registry,
         out_dir=tmp_path / "out",
-        server_url="http://fake",
+        server_url=server_url,
         device="cpu",
         worker_env_factory=functools.partial(
             fake_worker_env,

@@ -30,14 +30,25 @@ Usage:
     # One life: the episode ends at the first death on either side
     config = TerminationConfig.one_life(max_timesteps=750)
 
+    # A kill target: players respawn, and the first to 5 kills wins
+    config = TerminationConfig.kill_target(kills=5)
+
 A termination condition met on the step that also reaches max_timesteps
 wins over the truncation: the episode is terminated, not truncated.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Literal
+
+DEFAULT_KILL_TARGET: int = 5
+"""Kills that win a kill-target match, unless a config says otherwise."""
+
+KILL_TARGET_MAX_EPISODE_STEPS: int = 1_500
+"""Default step limit of a kill-target match: 120 s at the default ticks per step,
+twice the 60 s a first to 5 lasts on average."""
 
 Outcome = Literal["win", "loss", "draw"]
 """How an episode ended for the agent."""
@@ -79,7 +90,8 @@ class TerminationConfig:
             negative experiences. Set to None to disable.
         max_opponent_deaths: End episode after opponent dies N times.
             Useful for target practice scenarios. Set to None to disable.
-        target_kills: End episode when agent achieves N kills.
+        target_kills: End episode when the agent, or with any_player any player,
+            achieves N kills.
             Useful for goal-conditioned training. Set to None to disable.
         target_score_diff: End episode when |kills - deaths| reaches threshold.
             Useful for competitive scenarios. Set to None to disable.
@@ -89,6 +101,17 @@ class TerminationConfig:
             when every opponent is dead and it is not, whoever killed them.
             Needs max_deaths 1 and max_opponent_deaths set to the number of
             opponents, in rooms where the dead stay dead.
+        whole_team: With last_standing in 2v2 rooms, judge the team rather than the
+            agent: the episode plays on after the agent's death while its teammate
+            lives, is won when the other team is out, lost when the agent's team
+            is, and drawn when both go out in one step.
+        any_player: Judge the episode as a kill-target match: it ends when any
+            player, not only the agent, has target_kills kills. The agent wins if
+            it got there and no opponent did, and loses if an opponent did. At
+            max_timesteps it wins if it leads every opponent, loses if it trails
+            the best one, and draws otherwise. Needs target_kills and neither
+            max_deaths, max_opponent_deaths nor target_score_diff, in rooms where
+            the dead respawn.
     """
 
     # Time-based termination
@@ -99,7 +122,7 @@ class TerminationConfig:
     max_opponent_deaths: int | None = None  # End if opponent dies N times
 
     # Kill-based termination
-    target_kills: int | None = None  # End when agent achieves N kills
+    target_kills: int | None = None  # End when the agent (any_player: anyone) has N
 
     # Score-based termination
     target_score_diff: int | None = None  # End when |kills - deaths| reaches threshold
@@ -109,6 +132,8 @@ class TerminationConfig:
 
     # How the outcome is judged
     last_standing: bool = False  # Win by outliving every opponent, not by kills
+    whole_team: bool = False  # Lose when the teammate is dead too, not at own death
+    any_player: bool = False  # target_kills counts for every player, not the agent only
 
     @classmethod
     def one_life(cls, max_timesteps: int | None) -> TerminationConfig:
@@ -140,6 +165,39 @@ class TerminationConfig:
             last_standing=True,
         )
 
+    @classmethod
+    def last_team_standing(
+        cls, opponents: int, max_timesteps: int | None
+    ) -> TerminationConfig:
+        """The team preset: play until every player of one team is dead.
+
+        Args:
+            opponents: Number of players of the other team
+            max_timesteps: Steps before the episode is truncated (a draw)
+        """
+        return replace(cls.last_one_standing(opponents, max_timesteps), whole_team=True)
+
+    @classmethod
+    def kill_target(
+        cls,
+        kills: int = DEFAULT_KILL_TARGET,
+        max_timesteps: int | None = KILL_TARGET_MAX_EPISODE_STEPS,
+    ) -> TerminationConfig:
+        """The kill-target preset: players respawn, and the first to a number of
+        kills wins.
+
+        Args:
+            kills: Kills that win the match, for the agent or any opponent
+            max_timesteps: Steps before the episode is truncated, which the player
+                with the most kills wins
+        """
+        return cls(
+            max_timesteps=max_timesteps,
+            max_deaths=None,
+            target_kills=kills,
+            any_player=True,
+        )
+
     def __post_init__(self) -> None:
         """Validate configuration values."""
         if self.max_timesteps is not None and self.max_timesteps <= 0:
@@ -157,6 +215,19 @@ class TerminationConfig:
         ):
             raise ValueError(
                 "last_standing needs max_deaths 1 and max_opponent_deaths set"
+            )
+        if self.whole_team and not self.last_standing:
+            raise ValueError("whole_team needs last_standing")
+        if self.any_player and (
+            self.target_kills is None
+            or self.last_standing
+            or self.max_deaths is not None
+            or self.max_opponent_deaths is not None
+            or self.target_score_diff is not None
+        ):
+            raise ValueError(
+                "any_player needs target_kills, and no last_standing, max_deaths, "
+                "max_opponent_deaths or target_score_diff"
             )
 
 
@@ -188,6 +259,8 @@ class TerminationTracker:
         self._episode_deaths: int = 0
         self._episode_kills: int = 0
         self._episode_opponent_deaths: int = 0
+        self._teammate_dead: bool = False
+        self._best_opponent_kills: int = 0
         self._last_kill_cause: KillCause | None = None
         self._last_death_cause: KillCause | None = None
         self._episode_trade: bool = False
@@ -198,9 +271,26 @@ class TerminationTracker:
         self._episode_deaths = 0
         self._episode_kills = 0
         self._episode_opponent_deaths = 0
+        self._teammate_dead = False
+        self._best_opponent_kills = 0
         self._last_kill_cause = None
         self._last_death_cause = None
         self._episode_trade = False
+
+    def update_teammate(self, dead: bool) -> None:
+        """Record whether the agent's teammate has died in the episode."""
+        self._teammate_dead = dead
+
+    def update_opponent_kills(self, kills: Sequence[int]) -> None:
+        """Record the kills each opponent has in the episode, for any_player."""
+        self._best_opponent_kills = max(kills, default=0)
+
+    @property
+    def _out(self) -> bool:
+        """Whether the agent has died, with whole_team its teammate too."""
+        return self._episode_deaths > 0 and (
+            self._teammate_dead or not self.config.whole_team
+        )
 
     def increment_timestep(self) -> None:
         """Increment the timestep counter."""
@@ -281,13 +371,23 @@ class TerminationTracker:
     def _termination_condition(self, is_game_over: bool) -> str | None:
         """The first termination condition met, in priority order, if any."""
         config = self.config
-        if config.max_deaths is not None and self._episode_deaths >= config.max_deaths:
+        if (
+            config.max_deaths is not None
+            and self._episode_deaths >= config.max_deaths
+            and self._out
+        ):
             return "max_deaths"
         if (
             config.max_opponent_deaths is not None
             and self._episode_opponent_deaths >= config.max_opponent_deaths
         ):
             return "opponent_deaths"
+        if (
+            config.any_player
+            and config.target_kills is not None
+            and self._best_opponent_kills >= config.target_kills
+        ):
+            return "opponent_target_kills"
         if (
             config.target_kills is not None
             and self._episode_kills >= config.target_kills
@@ -342,20 +442,34 @@ class TerminationTracker:
     @property
     def outcome(self) -> Outcome:
         """The episode's outcome: see `episode_outcome`, or with `last_standing`
-        a loss if the agent died, a win if every opponent did, else a draw."""
+        a loss if the agent died, a win if every opponent did, else a draw. With
+        `whole_team` the agent's team is judged so, and both teams going out in
+        one step is a draw. With `any_player` a loss if an opponent has
+        `target_kills` kills, else a win, loss or draw as the agent has more, fewer
+        or as many kills as the opponent with the most."""
+        if self.config.any_player:
+            return self._kill_target_outcome()
         if not self.config.last_standing:
             return episode_outcome(self._episode_kills, self._episode_deaths)
-        if self._episode_deaths > 0:
-            return "loss"
         needed = self.config.max_opponent_deaths
-        if needed is not None and self._episode_opponent_deaths >= needed:
-            return "win"
-        return "draw"
+        won = needed is not None and self._episode_opponent_deaths >= needed
+        if self._out:
+            return "draw" if won and self.config.whole_team else "loss"
+        return "win" if won else "draw"
+
+    def _kill_target_outcome(self) -> Outcome:
+        """The outcome of a kill-target match: an opponent at the target decides it
+        even when the agent got there in the same step, as a one-life trade does."""
+        target, best = self.config.target_kills, self._best_opponent_kills
+        if (target is not None and best >= target) or best > self._episode_kills:
+            return "loss"
+        return "win" if self._episode_kills > best else "draw"
 
     @property
     def episode_cause(self) -> KillCause | None:
         """What decided the episode: the agent's last kill in a win, its last
-        death in a loss, and None in a draw or a win without a kill."""
+        death in a loss, and None in a draw or a win without a kill. A kill-target
+        match lost without dying, to an opponent that killed others, has None too."""
         match self.outcome:
             case "win":
                 return self._last_kill_cause

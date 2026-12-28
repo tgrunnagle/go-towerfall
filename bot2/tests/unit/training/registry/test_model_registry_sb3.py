@@ -3,6 +3,7 @@
 import multiprocessing
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -38,6 +39,8 @@ from tests.unit.fixed_spaces_env import (
 )
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 from tests.unit.native_registry_entry import add_native_entry
+from tests.unit.recognisable_schedule import RATE as SCHEDULE_RATE
+from tests.unit.recognisable_schedule import RecognisableSchedule
 
 LEGACY_REGISTRY = Path(__file__).parent / "fixtures" / "legacy_registry"
 """Registry metadata written by the registry before the `format` field existed."""
@@ -300,6 +303,35 @@ class TestModelRegistrySb3:
         loaded.learn(total_timesteps=2048, reset_num_timesteps=False)
 
         assert loaded.num_timesteps == 4096
+
+    def test_model_loaded_to_play_needs_no_schedule_code(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A model loaded without an env loads when the module of its pickled
+        learning-rate schedule cannot be imported, and its schedules are replaced
+        by a rate of 0; given an env, it keeps its own schedule to train on."""
+        model = PPO(
+            "MlpPolicy",
+            FixedSpacesEnv(),
+            learning_rate=RecognisableSchedule(),
+            seed=0,
+            device="cpu",
+        )
+        model_id = _register_sb3(registry, model, 0, metrics)
+
+        trainable, _ = registry.get_sb3_model(
+            model_id, env=FixedSpacesEnv(), device="cpu"
+        )
+        assert isinstance(trainable.learning_rate, RecognisableSchedule)
+        assert trainable.lr_schedule(1.0) == SCHEDULE_RATE
+
+        monkeypatch.setitem(sys.modules, RecognisableSchedule.__module__, None)
+        playing, _ = registry.get_sb3_model(model_id, device="cpu")
+        assert playing.learning_rate == 0.0
+        assert playing.lr_schedule(1.0) == 0.0
 
     def test_discrete_action_space_is_one_dim(
         self, registry: ModelRegistry, metrics: TrainingMetrics

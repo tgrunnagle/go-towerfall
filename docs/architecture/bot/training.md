@@ -1,13 +1,13 @@
 # Training orchestration, self-play and opponents
 
-> **Covers**: The training orchestrator and its configuration, self-play and the opponent pool,
-> opponents and curricula.
+> **Covers**: The training orchestrator and its configuration, network kinds, self-play and the
+> opponent pool, opponents and curricula.
 >
 > **Code**: [`bot2/src/bot/training/`](../../../bot2/src/bot/training/),
 > [`bot2/src/bot/gym/`](../../../bot2/src/bot/gym/)
 >
-> **Related**: [Gym environment, reward and termination](gym.md), [Lineup trainer](lineups.md),
-> [Model registry and metrics](registry.md), [Evaluation, champion gate and champion
+> **Related**: [Gym environment and reward](gym.md), [Lineup trainer](lineups.md),
+> [Model registry and metrics](registry.md), [Evaluation and champion
 > pipeline](evaluation-and-champions.md), [CLI and configuration](cli-and-config.md)
 
 ## Training Orchestration (`training/`)
@@ -34,10 +34,10 @@ metrics logger and the registry. `train()` is a coroutine, so its CLI callers aw
 that loop. Logging, checkpoints and evaluation run as an SB3 callback:
 
 - **Episodes**: each completed episode's `infos[i]["episode"]` (return, length, kills, deaths,
-  outcome, cause, trade, catches, shots, dashes) is logged once to `MetricsLogger` as
-  `EpisodeMetrics`, with `win` true for a `win` outcome and one of `win_by_arrow`, `win_by_stomp`,
-  `loss_by_arrow`, `loss_by_stomp` and `loss_by_other` true unless it was a draw or a free-for-all
-  won without a kill. Nothing is written per env step.
+  outcome, cause, trade, catches, shots, dashes, arrow and item pickups) is logged once to
+  `MetricsLogger` as `EpisodeMetrics`, with `win` true for a `win` outcome and one of
+  `win_by_arrow`, `win_by_stomp`, `loss_by_arrow`, `loss_by_stomp` and `loss_by_other` true unless
+  it was a draw or a free-for-all won without a kill. Nothing is written per env step.
 - **Updates**: PPO's update metrics (policy loss, value loss, entropy, approximate KL, clip
   fraction, learning rate) are read from SB3's logger once per update and logged as
   `TrainingStepMetrics`.
@@ -76,7 +76,9 @@ apart from the device: when a `--config` file's `ppo_config` differs, the CLI wa
 fields, and the registered metadata records the values the model trained with. A checkpoint already
 at `total_timesteps` has nothing to train and is refused, except on a plain `--run-id` resume, which
 evaluates and registers a run whose final evaluation failed. A resumed run records its new
-checkpoints, so it can be resumed again. A file that is not an SB3 archive (such as a checkpoint
+checkpoints, so it can be resumed again. A run or curriculum recorded with the settings of the removed
+`arrow_pickup_reward` resumes without them if that reward was 0 (`OrchestratorConfig.from_record`), and
+is refused, saying why, if it was not. A file that is not an SB3 archive (such as a checkpoint
 written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3
 format. When training stops on an error, an environment error included, the orchestrator saves a
 checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. **Only a run that
@@ -87,7 +89,8 @@ whose generation the run's record then names, except in self-play, which registe
 (see [Self-Play](#self-play-trainingself_playpy)). The registered model's `TrainingMetrics.win_rate` is the final
 evaluation's, `total_episodes` counts the training episodes completed, and
 `ModelMetadata.evaluations` holds the final evaluation (the opponent evaluated against, episodes,
-wins, losses, draws, win rate, interval and play counts).
+wins, losses, draws, win rate, interval and play counts). Its `hyperparameters` hold PPO's and, under
+`reward`, the settings of the rooms' `RewardConfig`.
 
 ### Configuration (`training/orchestrator_config.py`)
 
@@ -124,6 +127,45 @@ from, with any opponent (unset: a new network; see [Main
 Orchestrator](#main-orchestrator-trainingorchestratorpy)). `snapshot_interval` (default 500,000) and
 `opponent_sampling` (`latest` 0.5, `earlier` 0.3, `rule_based` 0.2, which must sum to 1) apply to
 self-play.
+
+### Network kinds (`slot_network.py`)
+
+| Reference | Description |
+|-----------|-------------|
+| [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) | `NetworkConfig` - `kind`, `hidden_sizes`, `activation` |
+| [slot_network.py](../../../bot2/src/bot/slot_network.py) | `SlotExtractor` - The slot network's encoders, an SB3 features extractor |
+| [numpy_policy.py](../../../bot2/src/bot/training/lineups/numpy_policy.py) | `NumpyPolicy` - Both kinds in numpy, for [lineup workers](lineups.md#lineup-trainer-traininglineups) |
+
+`network.kind` says what the actor and the critic, which share no weights, are made of:
+
+- **`mlp`** (the default, and what a config or model without a `kind` is): the hidden layers of
+  `hidden_sizes` read the whole observation.
+- **`slots`**, the **slot network**: the hidden layers read the output of encoders. Each slot goes
+  through its kind's encoder (players, arrows, items; two ReLU layers of 64), whose output is
+  multiplied by the slot's `present`, so an empty slot adds nothing. The three players' encodings are
+  kept in order, the two nearest arrows' too, and all eight arrows' are summed, as are the items'.
+  The two map patches go through 3 × 3 convolutions of 16 and 32 channels without padding, the second
+  with stride 2, then a layer of 128. The own features join them unencoded. The activation is ReLU
+  throughout: any other, the default `tanh` included, is refused.
+
+`SlotExtractor` is built for the observation of `EgocentricObservationConfig()` and splits it with
+its `sections()`. A model saved with it needs the module to load
+([model formats](registry.md#model-registry-trainingregistry)), and `numpy_policy.py` repeats its
+forward pass, so the two change together.
+
+`config/mechanics.yaml` trains a `slots` network of 256 × 2 with relu, the kind that did best against
+the rule-based bot in the comparison below. `config/pipeline.yaml` trains an `mlp` of 256 × 2 with
+tanh, because no candidate met the rule for replacing it: win more
+one-life matches than it loses in every pairing of its models with the 256 × 2 ones, after equal
+runs of `config/network_base.yaml` (three seeds a network, 20 million decisions each). Slots was
+ahead in 5 of the 9 pairings (50.3% of the decisive matches) and 512 × 2 with tanh in 6 (50.8%).
+Both did better in matches to 5 kills, about 55%, and slots did best against the rule-based bot. By
+the same rule, a `gamma` of 0.998 (ahead in 7 of 9) and a learning rate starting at 1.5e-4 (ahead in
+none) did not replace the 0.995 and 3e-4 of that spec (`mechanics.yaml` uses 0.998, as it decides three
+times as often). The results, training
+curves and six of the models are in
+[`bot2/reference/network_comparison/`](../../../bot2/reference/network_comparison/README.md), to
+measure new runs against.
 
 ### Self-Play (`training/self_play.py`)
 
@@ -191,7 +233,7 @@ million steps at the default interval.
 
 | Reference | Description |
 |-----------|-------------|
-| [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol; `unknown_opponent_message()` |
+| [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol; `DeathListener` Protocol, an opponent told which of its players died in a step ([why](termination.md#termination-gymterminationpy)); `unknown_opponent_message()` |
 | [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `StationaryOpponent`, `stationary_opponent` |
 | [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
 | [opponents.py](../../../bot2/src/bot/gym/opponents.py) | `VariedRuleBasedOpponent` - The same, with settings drawn per episode |
@@ -237,8 +279,10 @@ other stages are evaluated against themselves.
 Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges
 (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on
 the default map. Neither can win rates recorded before the 0.8 s full charge and the 15 to 40 m/s
-launch speed (#262), or before the bot dodged arrows (#225). Nothing in the metadata marks the first
-two. Models trained before #225 no longer load, since their observation size and action dims differ.
+launch speed (#262), or before the bot dodged arrows (#225), nor, on the default map, any recorded
+while its floor spanned the bottom of the room with a spawn location at each end. Nothing in the
+metadata marks these. Models trained before #225 no longer load, since their observation size and
+action dims differ.
 
 A single run keeps its opponent: the stage is switched by config, not by progress. A curriculum
 advances by itself:

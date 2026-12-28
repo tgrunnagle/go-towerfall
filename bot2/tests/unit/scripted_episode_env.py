@@ -31,6 +31,8 @@ class ScriptedEpisode:
     catches: int = 0
     shots: int = 0
     dashes: int = 0
+    arrow_pickups: int = 0
+    item_pickups: int = 0
 
     @property
     def episode_return(self) -> float:
@@ -93,6 +95,8 @@ class ScriptedEpisodeEnv(gym.Env[np.ndarray, np.ndarray]):
                 "catches": episode.catches,
                 "shots": episode.shots,
                 "dashes": episode.dashes,
+                "arrow_pickups": episode.arrow_pickups,
+                "item_pickups": episode.item_pickups,
             }
         terminated = ended and episode.outcome != "draw"
         truncated = ended and episode.outcome == "draw"

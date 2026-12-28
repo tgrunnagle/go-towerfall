@@ -9,10 +9,13 @@ Tests cover:
 - GET /health endpoint
 - Route order (models vs bot_id)
 - BotManager not initialized error
+- Spawning by difficulty, and where the difficulty map comes from
 """
 
 from collections.abc import Generator
 from datetime import datetime
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -20,6 +23,7 @@ import pytest
 import torch
 from fastapi.testclient import TestClient
 
+from bot.bots import RuleBasedBotConfig
 from bot.service.bot_manager import (
     BotConfig,
     BotInfo,
@@ -28,7 +32,9 @@ from bot.service.bot_manager import (
     SpawnBotResponse,
 )
 from bot.service.bot_service import app, get_bot_manager, set_bot_manager
+from bot.service.difficulties import DifficultyMapError
 from bot.training.registry import (
+    Difficulty,
     ModelMetadata,
     NetworkArchitecture,
     TrainingMetrics,
@@ -269,6 +275,54 @@ class TestSpawnBotEndpoint:
         )
 
         assert response.status_code == 422
+
+
+class TestSpawnDifficulty:
+    """POST /bots/spawn with a difficulty instead of a bot type."""
+
+    @staticmethod
+    def _spawn(client: TestClient, bot_config: dict[str, Any]) -> httpx.Response:
+        return client.post(
+            "/bots/spawn", json={"room_code": "ABC123", "bot_config": bot_config}
+        )
+
+    @pytest.mark.parametrize("difficulty", ["easy", "medium", "hard"])
+    def test_difficulty_reaches_the_manager(
+        self, client: TestClient, mock_manager: MagicMock, difficulty: Difficulty
+    ) -> None:
+        mock_manager.spawn_bot.return_value = SpawnBotResponse(
+            success=True, bot_id="bot_123"
+        )
+
+        response = self._spawn(client, {"difficulty": difficulty})
+
+        assert response.status_code == 200
+        request = mock_manager.spawn_bot.call_args.args[0]
+        assert request.bot_config == BotConfig(difficulty=difficulty)
+
+    @pytest.mark.parametrize(
+        "bot_config",
+        [
+            {"difficulty": "hard", "bot_type": "rule_based"},
+            {"player_name": "Robot"},
+            {"difficulty": "hard", "model_id": "ppo_gen_005"},
+            {"difficulty": "hard", "generation": 0},
+            {"difficulty": "brutal"},
+            {"difficulty": "Hard"},
+            {"difficulty": ""},
+        ],
+    )
+    def test_refused(
+        self,
+        client: TestClient,
+        mock_manager: MagicMock,
+        bot_config: dict[str, Any],
+    ) -> None:
+        """AC1.2: a difficulty comes alone, and is one of the three."""
+        response = self._spawn(client, bot_config)
+
+        assert response.status_code == 422
+        mock_manager.spawn_bot.assert_not_called()
 
 
 class TestDeleteBotEndpoint:
@@ -831,3 +885,100 @@ class TestMainEntry:
             "Invalid BOT_SERVICE_PORT value" in record.message
             for record in caplog.records
         )
+
+
+class TestDifficultyMapSource:
+    """AC1.4: the map is the file in the MODEL_REGISTRY_PATH directory, or built in."""
+
+    MAP = """
+easy: {bot_type: rule_based, rule_based: {min_charge_sec: 1.5, aim_error_deg: 30}}
+medium: {bot_type: rule_based, rule_based: {standoff_px: 100}}
+hard: {bot_type: rule_based, rule_based: {dodges: false}}
+"""
+
+    @staticmethod
+    def _start(monkeypatch: pytest.MonkeyPatch, registry: Path | None) -> BotManager:
+        """Run main() without its server, and return the manager it sets up."""
+        from bot.service import __main__ as main_module
+
+        if registry is None:
+            monkeypatch.delenv("MODEL_REGISTRY_PATH", raising=False)
+        else:
+            monkeypatch.setenv("MODEL_REGISTRY_PATH", str(registry))
+        managers: list[BotManager] = []
+        served = MagicMock()
+        monkeypatch.setattr("bot.service.__main__.set_bot_manager", managers.append)
+        monkeypatch.setattr("bot.service.__main__.uvicorn.run", served)
+        try:
+            main_module.main()
+        except DifficultyMapError:
+            served.assert_not_called()
+            raise
+        served.assert_called_once()
+        assert served.call_args.args == (app,)
+        [manager] = managers
+        return manager
+
+    @staticmethod
+    async def _played(manager: BotManager) -> list[RuleBasedBotConfig]:
+        """What an easy, a medium and a hard bot of the manager play."""
+        difficulties: list[Difficulty] = ["easy", "medium", "hard"]
+        with patch("bot.service.bot_manager.WebSocketBotClient") as client_class:
+            client_class.side_effect = lambda **_: AsyncMock()
+            for difficulty in difficulties:
+                response = await manager.spawn_bot(
+                    SpawnBotRequest(
+                        room_code="ABC123", bot_config=BotConfig(difficulty=difficulty)
+                    )
+                )
+                assert response.success, response.error
+            await manager.shutdown()
+        return [call.kwargs["runner"].config for call in client_class.call_args_list]
+
+    # The values of the built-in map, written out so that a change of them is seen
+    BUILT_IN = [
+        RuleBasedBotConfig(0.9, 12.0, 250.0, False),
+        RuleBasedBotConfig(0.6, 6.0, 250.0, True),
+        RuleBasedBotConfig(0.35, 2.0, 250.0, True),
+    ]
+
+    async def test_file_of_the_registry(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog
+    ) -> None:
+        (tmp_path / "difficulties.yaml").write_text(self.MAP, encoding="utf-8")
+
+        with caplog.at_level("INFO"):
+            manager = self._start(monkeypatch, tmp_path)
+
+        played = await self._played(manager)
+        assert played == [
+            RuleBasedBotConfig(1.5, 30.0, 250.0, True),
+            RuleBasedBotConfig(0.6, 6.0, 100.0, True),
+            RuleBasedBotConfig(0.6, 6.0, 250.0, False),
+        ]
+        assert not any(a == b for a, b in zip(played, self.BUILT_IN, strict=True))
+        assert "built-in" not in caplog.text
+
+    @pytest.mark.parametrize("has_registry", [True, False])
+    async def test_built_in(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        caplog,
+        has_registry: bool,
+    ) -> None:
+        with caplog.at_level("INFO"):
+            manager = self._start(monkeypatch, tmp_path if has_registry else None)
+            played = await self._played(manager)
+
+        assert played == self.BUILT_IN
+        lines = [r.getMessage() for r in caplog.records]
+        assert sum("Difficulty map: built-in" in line for line in lines) == 1
+
+    def test_invalid_file_stops_the_start(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """AC1.3 through the entry point: the service serves nothing."""
+        (tmp_path / "difficulties.yaml").write_text("easy: {}", encoding="utf-8")
+        with pytest.raises(DifficultyMapError, match="easy"):
+            self._start(monkeypatch, tmp_path)

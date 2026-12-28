@@ -19,7 +19,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -278,7 +280,8 @@ type ResetGameHTTPResponse struct {
 
 // AddBotRequest represents the request to add a bot to a game room
 type AddBotRequest struct {
-	BotType    string `json:"botType"`              // "rule_based" or "neural_network"
+	Difficulty string `json:"difficulty,omitempty"` // "easy", "medium" or "hard"; instead of botType
+	BotType    string `json:"botType,omitempty"`    // "rule_based" or "neural_network"; instead of difficulty
 	ModelID    string `json:"modelId,omitempty"`    // For neural_network bots
 	Generation *int   `json:"generation,omitempty"` // Alternative to modelId
 	PlayerName string `json:"playerName,omitempty"` // Bot's display name (default: "Bot")
@@ -305,7 +308,8 @@ type botServiceSpawnRequest struct {
 }
 
 type botServiceBotConfig struct {
-	BotType    string `json:"bot_type"`
+	Difficulty string `json:"difficulty,omitempty"`
+	BotType    string `json:"bot_type,omitempty"`
 	ModelID    string `json:"model_id,omitempty"`
 	Generation *int   `json:"generation,omitempty"`
 	PlayerName string `json:"player_name"`
@@ -328,6 +332,64 @@ type botServiceRemoveResponse struct {
 func validatePlayerName(name string) error {
 	if utf8.RuneCountInString(name) > MaxPlayerNameLength {
 		return fmt.Errorf("PlayerName must have at most %d characters", MaxPlayerNameLength)
+	}
+	return nil
+}
+
+// botDifficultyMarks are the ends that the Bot Service gives the name of a bot, by its difficulty
+// (DIFFICULTY_MARKS in bot2/src/bot/service/difficulties.py).
+var botDifficultyMarks = map[string]string{
+	"easy":   " (E)",
+	"medium": " (M)",
+	"hard":   " (H)",
+}
+
+// nameAsShown returns a name with every space as " ", and without the invisible format
+// characters and the spaces at its end, none of which a player can tell from a name without them.
+func nameAsShown(name string) string {
+	shown := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, name)
+	return strings.TrimRight(shown, " ")
+}
+
+// validateAddBotRequest checks what a request to add a bot asks for.
+func validateAddBotRequest(req *AddBotRequest) error {
+	mark := ""
+	switch {
+	case req.Difficulty != "" && req.BotType != "":
+		return errors.New("difficulty cannot be combined with botType")
+	case req.Difficulty != "":
+		var ok bool
+		if mark, ok = botDifficultyMarks[req.Difficulty]; !ok {
+			return errors.New("difficulty must be 'easy', 'medium' or 'hard'")
+		}
+		if req.ModelID != "" || req.Generation != nil {
+			return errors.New("difficulty cannot be combined with modelId or generation")
+		}
+	case req.BotType == "":
+		return errors.New("difficulty or botType is required")
+	case req.BotType != "rule_based" && req.BotType != "neural_network":
+		return errors.New("Invalid botType. Must be 'rule_based' or 'neural_network'") //nolint:staticcheck // ST1005: the text is the API's error message
+	}
+
+	// Only the Bot Service gives a bot a mark, so that a mark is always true
+	shownName := nameAsShown(req.PlayerName)
+	for _, taken := range botDifficultyMarks {
+		if strings.HasSuffix(shownName, taken) {
+			return fmt.Errorf("PlayerName cannot end in %q", taken)
+		}
+	}
+	// The bot's own join checks its whole name too. Checking here first saves the Bot Service
+	// the work
+	if validatePlayerName(req.PlayerName+mark) != nil {
+		return fmt.Errorf("PlayerName must have at most %d characters", MaxPlayerNameLength-len(mark))
 	}
 	return nil
 }
@@ -614,17 +676,12 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	reportCreated := func() {
 		// The map type was checked above, so it is the name of one of the server's maps
 		s.siem.roomCreated(room, req.MapType)
-		s.siem.playerJoined(room, player)
+		s.siem.playerJoined(room, player.ID, false)
 	}
 	if s.beforeAddRoom != nil {
 		s.beforeAddRoom()
 	}
-	if room.IsStepped() {
-		// A stepped room has no tick loop; it advances only when stepped
-		err = s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, reportCreated)
-	} else {
-		err = s.AddGameRoomAndStartTick(room, reportCreated)
-	}
+	err = s.addRoomWithFreeCode(r.Context(), room, reportCreated)
 	switch {
 	case err == nil:
 	case errors.Is(err, errTooManyOpenRooms):
@@ -637,7 +694,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 			Error:   fmt.Sprintf("at most %d stepped rooms may exist at once", MaxSteppedRooms),
 		})
 		return
-	case errors.Is(err, errTooManyRooms):
+	case errors.Is(err, errTooManyRooms), errors.Is(err, errNoFreeRoomCode):
 		w.WriteHeader(http.StatusServiceUnavailable)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
@@ -826,6 +883,12 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errWrongRoomPassword) {
 			s.reportDenied(client, deniedJoin, deniedWrongPassword, room)
+			w.WriteHeader(http.StatusForbidden)
+			writeJSON(w, JoinGameHTTPResponse{
+				Success: false,
+				Error:   errWrongRoomPassword.Error(),
+			})
+			return
 		}
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, JoinGameHTTPResponse{
@@ -834,7 +897,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.siem.playerJoined(room, player)
+	s.siem.playerJoined(room, player.ID, isSpectator)
 
 	// Get canvas size
 	canvasSizeX, canvasSizeY := room.currentMap().GetCanvasSize()
@@ -1120,7 +1183,7 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		// Validate room password if provided
 		if req.RoomPassword != "" && room.Password != strings.ToUpper(req.RoomPassword) {
 			s.reportDenied(s.limits.clientOf(r), deniedReset, deniedWrongPassword, room)
-			w.WriteHeader(http.StatusUnauthorized)
+			w.WriteHeader(http.StatusForbidden)
 			writeJSON(w, ResetGameHTTPResponse{
 				Success: false,
 				Error:   "Invalid room password",
@@ -1515,9 +1578,10 @@ const (
 
 // HandleTrainingStep handles POST /api/training/step: for each listed stepped room it
 // applies the given inputs, advances the room ticksPerStep ticks of sim time (or
-// resets it), and returns its state and stats, or closes the room. Rooms are stepped one after another,
-// in request order. It is a training-only API: it sends no CORS headers and is
-// registered only when the training step API is enabled.
+// resets it), and returns its state and stats, or closes the room. Rooms share nothing, so they
+// are stepped, and their results encoded, at the same time; the response lists them in request
+// order. It is a training-only API: it sends no CORS headers and is registered only when the
+// training step API is enabled.
 func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -1546,9 +1610,19 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results := make([]TrainingStepRoomResult, len(req.Rooms))
+	encoded := make([][]byte, len(req.Rooms))
+	encodeErrors := make([]error, len(req.Rooms))
+	var stepping sync.WaitGroup
+	for i, entry := range req.Rooms {
+		stepping.Go(func() {
+			results[i] = s.stepRoom(entry, req.TicksPerStep)
+			encoded[i], encodeErrors[i] = json.Marshal(results[i])
+		})
+	}
+	stepping.Wait()
+
 	steppedRoomIDs := make([]string, 0, len(req.Rooms))
 	for i, entry := range req.Rooms {
-		results[i] = s.stepRoom(entry, req.TicksPerStep)
 		if results[i].ErrorCode == "" && !entry.Close {
 			steppedRoomIDs = append(steppedRoomIDs, entry.RoomID)
 		}
@@ -1564,17 +1638,16 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 		s.serverLock.Unlock()
 	}
 
-	// Encode before writing the status, so that a state that cannot be encoded
-	// yields an error response rather than a 200 with an empty body
-	body, err := json.Marshal(TrainingStepResponse{Success: true, Rooms: results})
-	if err != nil {
+	// The results are encoded before the status is written, so that a state that cannot
+	// be encoded yields an error response rather than a 200 with an empty body
+	if err := errors.Join(encodeErrors...); err != nil {
 		// The per-room results are lost, so name the rooms at fault, which the
 		// client can reset or drop, and the rooms that were not advanced
 		var unencodable, notAdvanced []string
-		for _, result := range results {
+		for i, result := range results {
 			if result.ErrorCode != "" {
 				notAdvanced = append(notAdvanced, result.RoomID)
-			} else if _, roomErr := json.Marshal(result); roomErr != nil {
+			} else if encodeErrors[i] != nil {
 				unencodable = append(unencodable, result.RoomID)
 			}
 		}
@@ -1588,6 +1661,7 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+	body := slices.Concat([]byte(`{"success":true,"rooms":[`), bytes.Join(encoded, []byte(",")), []byte("]}"))
 	if _, err := w.Write(body); err != nil {
 		log.Printf("HandleTrainingStep: failed to write response: %v", err)
 	}
@@ -1927,19 +2001,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate bot type
-	if req.BotType != "rule_based" && req.BotType != "neural_network" {
-		w.WriteHeader(http.StatusBadRequest)
-		writeJSON(w, AddBotResponse{
-			Success: false,
-			Error:   "Invalid botType. Must be 'rule_based' or 'neural_network'",
-		})
-		return
-	}
-
-	// The bot's own join checks its name and the room too. Checking here first saves the Bot
-	// Service the work
-	if err := validatePlayerName(req.PlayerName); err != nil {
+	if err := validateAddBotRequest(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, AddBotResponse{
 			Success: false,
@@ -1948,6 +2010,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The bot's own join checks this too, as it does the name
 	if room.isFull() {
 		w.WriteHeader(http.StatusConflict)
 		writeJSON(w, AddBotResponse{
@@ -1968,6 +2031,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		RoomCode:     room.RoomCode,
 		RoomPassword: room.Password,
 		BotConfig: botServiceBotConfig{
+			Difficulty: req.Difficulty,
 			BotType:    req.BotType,
 			ModelID:    req.ModelID,
 			Generation: req.Generation,

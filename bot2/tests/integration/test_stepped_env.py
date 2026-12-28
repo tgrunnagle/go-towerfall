@@ -27,6 +27,7 @@ from bot.controls import (
     map_controls,
 )
 from bot.geometry import wrapped_displacement
+from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
 from bot.models import (
@@ -61,15 +62,12 @@ class AimedShooter:
     accepts (`sht` true in the observed state, from its `shts`), releases, and
     repeats, through the same control mapping the agent uses. The server drops
     a press during the shot cooldown that each shot starts, and the mapping
-    presses again, so every shot it fires is held the full time. It starts
-    once the agent has been stopped by the floor's left face, which saves its
-    few arrows for the kills that follow a wall stop.
+    presses again, so every shot it fires is held the full time.
     """
 
     def __init__(self, hold_steps: int = 10) -> None:
         self.hold_steps = hold_steps
         self.hold_ms = hold_steps * DEFAULT_TICKS_PER_STEP * TICK_MS
-        self._started = False
         self._previous: dict[int, Controls] = {}
 
     def __call__(
@@ -84,8 +82,6 @@ class AimedShooter:
         ):
             me = state.players[player_id]
             target = next(p for pid, p in state.players.items() if pid != player_id)
-            if target.dx == 0 and _at_floor_left_face(target):
-                self._started = True
             angle = math.atan2(target.y - me.y, target.x - me.x) % (2 * math.pi)
             aim = round(angle / RADIANS_PER_AIM_BUCKET) % NUM_AIM_BUCKETS
             held_ms = (
@@ -93,7 +89,7 @@ class AimedShooter:
                 if me.shooting and me.shooting_start_time is not None
                 else 0
             )
-            shoot = self._started and held_ms < self.hold_ms
+            shoot = held_ms < self.hold_ms
             wanted = Controls(shoot=Shoot.HOLD if shoot else Shoot.RELEASE, aim=aim)
             previous = self._previous.get(i, Controls())
             batch.append(
@@ -115,31 +111,17 @@ class AimedShooter:
             self._previous.pop(i, None)
 
 
-FLOOR_LEFT_PX = 20.0
-"""x of the default map floor's left face (the floor spans tiles 1 to 38)."""
-
-FLOOR_TOP_PX = 560.0
-"""y of the default map floor's top surface."""
-
-
-def _at_floor_left_face(player: PlayerState) -> bool:
-    """Whether the player is pressed against the floor's left face."""
-    return (
-        player.x + player.radius <= FLOOR_LEFT_PX + 1.0
-        and player.y + player.radius > FLOOR_TOP_PX
-    )
-
-
 def _wall_stop_recoveries(server_url: str, seed: int) -> list[list[float]]:
     """Hold move right for 300 steps on one seed against an aimed shooter.
 
-    Returns, for each kill that follows a stop at the floor's left face, the
+    Returns, for each kill that follows a stop at a wall of the Foundry, the
     agent's x velocity on the two steps after the respawn.
     """
     env = SteppedVecEnv(
         num_envs=1,
         http_url=server_url,
         seed=seed,
+        map_type="foundry",
         opponent=AimedShooter(),
         termination_config=TerminationConfig(max_timesteps=None, max_deaths=None),
     )
@@ -155,7 +137,7 @@ def _wall_stop_recoveries(server_url: str, seed: int) -> list[list[float]]:
             total = _agent_deaths(env)
             died, deaths = total > deaths, total
             if not died:
-                if previous.dx > 0 and agent.dx == 0 and _at_floor_left_face(agent):
+                if previous.dx > 0 and agent.dx == 0:
                     stopped_by_wall = True
                 previous = agent
                 continue
@@ -309,9 +291,8 @@ class TestSteppedEnvBehaviour:
     def test_move_right_resumes_after_wall_and_respawn(self, server_url: str) -> None:
         """AC1.5: held move right is moving again within two steps of respawning.
 
-        The agent holds move right the whole time. On the default map walking
-        off the right edge wraps it onto the floor's left face, which stops
-        it; an opponent that aims at it shoots it, and the server respawns it
+        The agent holds move right the whole time. On the Foundry it
+        walks into walls, which stop it; an opponent that aims at it shoots it, and the server respawns it
         within the tick. Which seeds bring a kill after a wall stop depends on
         where the two players spawn, so several seeds are driven and every
         such kill is checked.
@@ -579,6 +560,107 @@ class TestKillCause:
         assert episode["cause"] == "stomp"
         assert episode["trade"] is False
         assert (episode["catches"], episode["shots"], episode["dashes"]) == (0, 0, 1)
+
+
+@pytest.mark.integration
+class TestSelfLanding:
+    """The agent's own arrows that land beside it, and the arrows it holds (#506)."""
+
+    PENALTY = -0.02
+    HELD = 0.05
+    STEPS = 60
+    RELEASE = 21
+    """The step whose controls fire the shot, after the agent landed from its spawn."""
+
+    def _shoot_once(
+        self, server_url: str, aim: float, step_away: bool = False
+    ) -> tuple[list[float], list[int], list[bool], dict[str, Any]]:
+        """An episode in which the agent shoots once at an angle (radians, down is
+        pi / 2), with the lightest draw, from a
+        stand, or stepping away from the shot and then walking back for the arrow.
+
+        Returns:
+            Each step's reward, the arrows the agent held after it, whether an arrow of
+            its lay in the room after it, and the episode's info
+        """
+        env = SteppedVecEnv(
+            num_envs=1,
+            http_url=server_url,
+            seed=6,  # spawns the players 280 px apart
+            reward_config=RewardConfig(
+                timestep_penalty=0.0,
+                arrows_held_reward=self.HELD,
+                arrows_held_cap=4,
+                self_landing_penalty=self.PENALTY,
+            ),
+            termination_config=TerminationConfig.one_life(max_timesteps=self.STEPS),
+        )
+        bucket = round(aim / RADIANS_PER_AIM_BUCKET)
+        rewards, held, lying = [], [], []
+        infos: list[dict[str, Any]] = []
+        try:
+            env.reset()
+            for step in range(self.STEPS):
+                move = Move.NONE
+                if step_away and step == self.RELEASE:
+                    move = Move.RIGHT
+                elif step_away and step > self.RELEASE + 5 and held[-1] < 4:
+                    move = Move.LEFT
+                wanted = Controls(
+                    shoot=Shoot.HOLD if step == self.RELEASE - 1 else Shoot.RELEASE,
+                    aim=bucket,
+                    move=move,
+                )
+                action = np.array([wanted.to_action()], dtype=np.int64)
+                _, reward, dones, infos = env.step(action)
+                rewards.append(float(reward[0]))
+                if dones[0]:
+                    break
+                state = env.game_state(0)
+                me = state.players[env.agent_id(0)]
+                foe = state.players[env.opponent_id(0)]
+                assert abs(foe.x - me.x) > 200, "the opponent stands far away"
+                held.append(me.arrow_count)
+                lying.append(
+                    any(
+                        a.grounded and not a.destroyed and a.owner_id == me.id
+                        for a in state.arrows.values()
+                    )
+                )
+        finally:
+            env.close()
+        episode = infos[0]["episode"]
+        assert episode["outcome"] == "draw", episode
+        assert (episode["shots"], episode["arrow_pickups"]) == (1, 1), episode
+        return rewards, held, lying, episode
+
+    @requires_server
+    def test_a_shot_beside_the_agent_costs_once(self, server_url: str) -> None:
+        """AC1.3: the agent shoots the ground beside it, walks over and picks the
+        arrow up. The step it lands costs the penalty, and no other step does."""
+        rewards, held, lying, episode = self._shoot_once(
+            server_url, 7 * math.pi / 8, step_away=True
+        )
+
+        landed = lying.index(True)
+        picked_up = held.index(4, held.index(3))
+        assert picked_up > landed + 1, "the arrow lay beside the agent"
+        expected = np.zeros(self.STEPS)
+        expected[held.index(3)] -= self.HELD
+        expected[landed] += self.PENALTY
+        expected[picked_up] += self.HELD
+        assert rewards == pytest.approx(expected.tolist())
+        assert episode["r"] == pytest.approx(self.PENALTY)
+
+    @requires_server
+    def test_a_shot_at_its_feet_costs_and_does_not_pay(self, server_url: str) -> None:
+        """The arrow lands and is picked up before any step result shows it lying, and
+        costs the penalty all the same."""
+        rewards, _, lying, episode = self._shoot_once(server_url, math.pi / 2)
+
+        assert not any(lying)
+        assert min(rewards) < 0
+        assert episode["r"] == pytest.approx(self.PENALTY)
 
 
 @pytest.mark.integration

@@ -36,7 +36,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	if !exists {
 		log.Printf("handleRejoinGame: Room %s does not exist", req.RoomID)
 		conn.WriteMutex.Lock()
-		err := conn.connection.WriteJSON(types.Message{
+		err := conn.writeLocked(types.Message{
 			Type:    "RejoinGameResponse",
 			Payload: util.Must(json.Marshal(types.RejoinGameResponse{Success: false, Error: "Room not found"})),
 		})
@@ -52,7 +52,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 		log.Printf("handleRejoinGame: Player %s not found in room %s", req.PlayerID, req.RoomID)
 		s.reportDenied(conn.client, deniedRejoin, deniedPlayerNotFound, room)
 		conn.WriteMutex.Lock()
-		err := conn.connection.WriteJSON(types.Message{
+		err := conn.writeLocked(types.Message{
 			Type:    "RejoinGameResponse",
 			Payload: util.Must(json.Marshal(types.RejoinGameResponse{Success: false, Error: "Player not found in room"})),
 		})
@@ -71,7 +71,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 		}
 		s.reportDenied(conn.client, deniedRejoin, reason, room)
 		conn.WriteMutex.Lock()
-		err := conn.connection.WriteJSON(types.Message{
+		err := conn.writeLocked(types.Message{
 			Type:    "RejoinGameResponse",
 			Payload: util.Must(json.Marshal(types.RejoinGameResponse{Success: false, Error: "Invalid player token"})),
 		})
@@ -100,7 +100,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	// a connection's WriteMutex
 	roomName := room.RoomName()
 	conn.WriteMutex.Lock()
-	err := conn.connection.WriteJSON(types.Message{
+	err := conn.writeLocked(types.Message{
 		Type: "RejoinGameResponse",
 		Payload: util.Must(
 			json.Marshal(
@@ -258,9 +258,10 @@ func (s *Server) handleItemVote(conn *Connection, req types.ItemVoteRequest) {
 	room.castItemVote(conn.PlayerID, req.Kind)
 }
 
-// handleSwitchTeam moves the sender to the other team, if it may switch now (see switchTeam), and
-// then sends the room a full update, which carries the new team in the player's state and in the
-// scores. A switch that is refused is dropped without an answer.
+// handleSwitchTeam moves the sender to the other team, at once or at the next round, if it may
+// (see switchTeam), and then sends the room a full update. It carries a new team in the player's
+// state and in the scores, and a team queued for the next round only in the scores. A switch that
+// is refused is dropped without an answer.
 func (s *Server) handleSwitchTeam(conn *Connection) {
 	room, _, exists := s.findRoomAndPlayer(conn, conn.RoomID, conn.PlayerID)
 	if !exists {
@@ -270,6 +271,22 @@ func (s *Server) handleSwitchTeam(conn *Connection) {
 	s.updateConnectionActivity(conn)
 	if room.switchTeam(conn.PlayerID) {
 		s.queueFullUpdate(room.ID)
+	}
+}
+
+// handleSetSpectator makes the sender a spectator or a player, if it may switch (see
+// setSpectator), and then sends the room a full update and the list of its spectators. A message
+// that changes nothing is dropped without an answer, as is one that does not name the role.
+func (s *Server) handleSetSpectator(conn *Connection, req types.SetSpectatorRequest) {
+	room, _, exists := s.findRoomAndPlayer(conn, conn.RoomID, conn.PlayerID)
+	if !exists {
+		log.Printf("handleSetSpectator: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
+		return
+	}
+	s.updateConnectionActivity(conn)
+	if req.IsSpectator != nil && room.setSpectator(conn.PlayerID, *req.IsSpectator) {
+		s.queueFullUpdate(room.ID)
+		s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: room.ID}
 	}
 }
 
@@ -358,6 +375,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 			pending.RoomName = room.name
 		}
 	}
+	gameMasterID, gameMasterName := room.gameMaster()
 	return &types.GameUpdate{
 		Seq:             room.nextUpdateSeq(),
 		SimTimeMs:       room.SimTimeMs(),
@@ -368,7 +386,8 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		MapTheme:        room.currentMap().GetTheme(),
 		RoomEffects:     room.effects.Active(room.clock.Now()),
 		Cloaked:         room.cloakedStates(),
-		GameMasterID:    room.GameMasterID(),
+		GameMasterID:    gameMasterID,
+		GameMasterName:  gameMasterName,
 		Settings:        settings,
 		PendingSettings: pending,
 	}
@@ -442,7 +461,7 @@ func (s *Server) handleExitGame(conn *Connection, _ types.ExitGameRequest) {
 
 	conn.WriteMutex.Lock()
 	conn.RoomID = ""
-	if err := conn.connection.WriteJSON(types.Message{
+	if err := conn.writeLocked(types.Message{
 		Type:    "ExitGameResponse",
 		Payload: util.Must(json.Marshal(types.ExitGameResponse{Success: true})),
 	}); err != nil {
@@ -493,7 +512,7 @@ func (s *Server) updateConnectionActivity(conn *Connection) {
 
 func (s *Server) sendErrorMessage(conn *Connection, message string) {
 	conn.WriteMutex.Lock()
-	if err := conn.connection.WriteJSON(types.Message{
+	if err := conn.writeLocked(types.Message{
 		Type:    "ErrorMessage",
 		Payload: util.Must(json.Marshal(types.ErrorMessage{Message: message})),
 	}); err != nil {

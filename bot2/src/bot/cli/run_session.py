@@ -242,7 +242,7 @@ class RunSession:
         """Train, then record how the run ended and report it."""
         run = self._run
         try:
-            config = OrchestratorConfig.from_dict(run.config_snapshot)
+            config = OrchestratorConfig.from_record(run.config_snapshot)
             orchestrator = self._orchestrator = make_orchestrator(config)
             metadata = asyncio.run(self._learn(orchestrator))
             self._ended = True

@@ -64,10 +64,10 @@ export const listBots = async (roomId, playerToken) => {
   return response.data.bots;
 };
 
-// Only the game master may add and remove bots. botType is 'rule_based' or
-// 'neural_network', which needs modelId
-export const addBot = async (roomId, playerToken, { botType, modelId, playerName }) => {
-  const response = await api.post(botsPath(roomId), { botType, modelId, playerName },
+// Only the game master may add and remove bots. difficulty is 'easy', 'medium' or 'hard', and the
+// bot joins as playerName with the difficulty's mark, as "Bot 1 (H)"
+export const addBot = async (roomId, playerToken, { difficulty, playerName }) => {
+  const response = await api.post(botsPath(roomId), { difficulty, playerName },
     { ...withToken(playerToken), timeout: ADD_BOT_TIMEOUT_MS });
   return response.data;
 };
@@ -100,14 +100,8 @@ export const resumeMatch = async (roomId, playerToken) => {
 };
 
 // Only the game master may move a player, bot or person, to team 1 or 2 of a match room with
-// teams, and only between rounds
+// teams. During a round the move waits for the next one
 export const setPlayerTeam = async (roomId, playerToken, playerId, team) => {
   const response = await api.put(`${roomPath(roomId, 'players')}/${encodeURIComponent(playerId)}/team`, { team }, withToken(playerToken));
   return response.data;
-};
-
-// The models that neural network bots can play: [{ modelId, generation }]
-export const getBotModels = async () => {
-  const response = await api.get('/api/botModels');
-  return response.data.models;
 };

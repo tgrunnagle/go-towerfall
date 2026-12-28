@@ -52,7 +52,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
 
     render(canvasCtx, timestamp) {
         // Don't render if destroyed
-        if (this.serverState.destroyed) {
+        if (this.serverState.d) {
             return;
         }
 

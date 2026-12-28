@@ -61,8 +61,11 @@ export class Constants {
     static TEAM_HUES = { 1: 28, 2: 212 };
     static TEAM_NAMES = { 1: 'Orange', 2: 'Blue' };
     static TEAM_NAMES_PER_LINE = 4; // of a team in the score, before its names go on in the next line
-    // Shown at the bottom while the current player may switch teams (see TeamSwitch.js)
+    // Shown at the bottom while the current player may switch teams (see TeamSwitch.js): outside the
+    // rounds, during a round, and with a switch that waits for the next round
     static TEAM_SWITCH_HINT = 'Press T or View to switch teams';
+    static TEAM_SWITCH_NEXT_ROUND_HINT = 'Press T or View to switch teams next round';
+    static TEAM_STAY_HINT = 'Press T or View to stay on your team';
     // The font of the hints at the bottom (see Hint.js)
     static HINT_FONT = '20px VT323, Arial';
     // Shown at the bottom to the game master at the end of a match (see Pause.js)

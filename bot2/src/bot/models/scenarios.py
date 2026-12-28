@@ -122,6 +122,11 @@ class ScenarioSpec(BaseModel):
             check_names("maps", self.maps, MAP_TYPES, "a map")
         return self
 
+    def without_sudden_death(self) -> ScenarioSpec:
+        """The same scenarios with sudden death off, for rooms whose players
+        respawn."""
+        return self.model_copy(update={"sudden_death": "off"})
+
 
 @dataclass(frozen=True)
 class Scenario:

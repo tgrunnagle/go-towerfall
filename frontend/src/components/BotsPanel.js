@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { addBot, getBotModels, listBots, removeBot } from '@/Api';
+import { addBot, listBots, removeBot } from '@/Api';
 import { nextBotName } from '@/botNames';
 
 // How often the list is asked for, so that the page shows what others did
@@ -8,25 +8,26 @@ const LIST_INTERVAL_MS = 10000;
 // The key of the add request among those that run
 const ADD = 'add';
 
-// The value of the choice of a rule-based bot. The other values are model IDs
-const RULE_BASED = 'rule_based';
+// The difficulties a bot can have, as the server and the page name them
+const DIFFICULTIES = [
+  { value: 'easy', label: 'Easy' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'hard', label: 'Hard' },
+];
 
 // The error to show for a refused request: the server's own, if it gave one
 const errorOf = (err) => err.response?.data?.error || 'The request failed';
 
-// The "Bots" section of the game page: the room's bots for everybody in the game, and for the
-// game master buttons to add and remove them. It is hidden while the list cannot be had, as
-// without the Bot Service, and for others while there is no bot.
-const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
+// The room's bots and the requests that change them. It asks for the list for as long as the page
+// that calls it is open. list is null while it cannot be had, as without the Bot Service
+export const useBots = (roomId, playerToken) => {
   // null while the list cannot be had
   const [bots, setBots] = useState(null);
   // The keys of the requests that run: ADD and the IDs of bots being removed
   const [running, setRunning] = useState(() => new Set());
   const [error, setError] = useState(null);
-  // The models that neural network bots can play, [{ modelId, generation }]
-  const [models, setModels] = useState([]);
-  // What "Add bot" adds: RULE_BASED or a model's ID
-  const [choice, setChoice] = useState(RULE_BASED);
+  // The difficulty of the bot that "Add bot" adds
+  const [difficulty, setDifficulty] = useState('medium');
 
   // Counts the requests for the list, so that only the newest one's answer is shown
   const latestList = useRef(0);
@@ -37,7 +38,7 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
     try {
       list = await listBots(roomId, playerToken);
     } catch {
-      // The section hides until the list can be had again
+      // The bots are not shown until the list can be had again
     }
     if (request === latestList.current) setBots(list);
   }, [roomId, playerToken]);
@@ -52,17 +53,6 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
       lists.current++;
     };
   }, [refresh]);
-
-  // The models are asked for once, when the page opens. Without them bots are rule-based
-  useEffect(() => {
-    let current = true;
-    getBotModels()
-      .then(list => current && Array.isArray(list) && setModels(list))
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, []);
 
   // Runs one request of a button, with its button disabled until the list after it is there, so
   // that the name of the next bot counts the bot just added
@@ -83,37 +73,38 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
   };
 
   // A clicked button gives up the focus, so that Space dashes and does not press it again
-  const handleAdd = (event) => {
+  const add = (event) => {
     event.currentTarget.blur();
     const playerName = nextBotName(bots ?? []);
-    const bot = choice === RULE_BASED ? { botType: 'rule_based' } : { botType: 'neural_network', modelId: choice };
-    run(ADD, () => addBot(roomId, playerToken, { ...bot, playerName }));
+    run(ADD, () => addBot(roomId, playerToken, { difficulty, playerName }));
   };
 
-  const handleRemove = (event, botId) => {
+  const remove = (event, botId) => {
     event.currentTarget.blur();
     run(botId, () => removeBot(roomId, playerToken, botId));
   };
 
-  if (bots === null || (!isGameMaster && bots.length === 0)) {
-    return null;
-  }
+  return { list: bots, running, error, difficulty, setDifficulty, add, remove };
+};
 
-  return (
-    <section className="bots-panel" aria-label="Bots">
-      <span className="bots-title">Bots:</span>
-      {bots.length === 0 && <span>none</span>}
-      <ul className="bots-list">
-        {bots.map(bot => (
+// The "Bots" section of the window of bots and teams: the room's bots, one below the other, for
+// everybody in the game, and for the game master buttons to add and remove them. bots is what
+// useBots returned, whose list is there
+const BotsPanel = ({ bots, isGameMaster }) => (
+  <section aria-labelledby="bots-title">
+    <h3 id="bots-title">Bots</h3>
+    {bots.list.length === 0 ? <p className="hint">No bots yet</p> : (
+      <ul className="members-list" aria-labelledby="bots-title">
+        {bots.list.map(bot => (
           <li key={bot.botId}>
             <strong>{bot.playerName}</strong>
             {isGameMaster && (
               <button
                 type="button"
-                className="btn bots-button"
+                className="btn"
                 aria-label={`Remove ${bot.playerName}`}
-                disabled={running.has(bot.botId)}
-                onClick={(event) => handleRemove(event, bot.botId)}
+                disabled={bots.running.has(bot.botId)}
+                onClick={(event) => bots.remove(event, bot.botId)}
               >
                 Remove
               </button>
@@ -121,33 +112,30 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
           </li>
         ))}
       </ul>
-      {isGameMaster && models.length > 0 && (
+    )}
+    {isGameMaster && (
+      <div className="bots-add">
+        <label htmlFor="bots-difficulty">Difficulty</label>
         <select
-          className="bots-choice"
-          aria-label="Kind of bot"
-          value={choice}
+          id="bots-difficulty"
+          value={bots.difficulty}
           // As a clicked button, so that the keys of the game do not change it
           onChange={(event) => {
-            setChoice(event.target.value);
+            bots.setDifficulty(event.target.value);
             event.target.blur();
           }}
         >
-          <option value={RULE_BASED}>Rule-based</option>
-          {models.map(model => (
-            <option key={model.modelId} value={model.modelId}>
-              Neural network, generation {model.generation}
-            </option>
+          {DIFFICULTIES.map(({ value, label }) => (
+            <option key={value} value={value}>{label}</option>
           ))}
         </select>
-      )}
-      {isGameMaster && (
-        <button type="button" className="btn bots-button" disabled={running.has(ADD)} onClick={handleAdd}>
+        <button type="button" className="btn" disabled={bots.running.has(ADD)} onClick={bots.add}>
           Add bot
         </button>
-      )}
-      {error && <span className="bots-error" role="alert">{error}</span>}
-    </section>
-  );
-};
+      </div>
+    )}
+    {bots.error && <p className="error" role="alert">{bots.error}</p>}
+  </section>
+);
 
 export default BotsPanel;

@@ -53,6 +53,7 @@ pause, the resume and the moves between teams
 | `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List the training rooms of the pod, stepped ones included: `{sessions: [{roomId, roomCode, tickMultiplier, playerCount, spectatorCount, duration}]}`. It needs no token, so anyone can read their room codes, though not their passwords |
 | `/api/training/step` | POST | `HandleTrainingStep` | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`; see [Training Step API](training-step.md#training-step-api)) |
 | `/internal/rooms` | GET | `handlePeerRooms` | Tell a peer whether this pod holds a room: 204 or 404 (only with `BACKEND_PEERS_HOST`; see [Several Pods](concurrency.md#several-pods)) |
+| `/internal/roomDirectory` | GET | `handleRoomDirectory` | Give a peer the pod's rooms and what it learned of the rooms of others (on port 4002 only, and only with `BACKEND_PEERS_HOST`; see [Room directory](concurrency.md#room-directory)) |
 
 **Authentication:** Player token via `X-Player-Token` header or `Authorization: Bearer <token>`.
 Only `/api/rooms/{id}/state` and `/api/rooms/{id}/stats` also accept the query param `playerToken`,
@@ -61,12 +62,14 @@ which they read first. `/api/training/step` takes a player token per room in its
 **Room codes and passwords:** a room's code and its password are each 4 characters from A-Z and 0-9
 (`GenerateRoomCode()` and `GeneratePassword()` in
 [util.go](../../../backend/pkg/util/util.go)). Both are compared without regard to case:
-`RoomManager.GetGameRoomByCode()` and `joinWithPassword()` upper-case what the client sends. When a
-new room draws a code that another room on the same pod already has, it draws again, up to a
-limit. Codes are not checked across pods. An unknown code on `/api/joinGame` gets 404 "Room not
-found" (after asking the other pods, see Rooms on other pods below). A wrong password is refused
-with a client error, "invalid room password", and reported as a denied access (`join`,
-`wrong_password`).
+`RoomManager.GetGameRoomByCode()` and `joinWithPassword()` upper-case what the client sends. A new
+room's code is one that no room on any pod has when it is created: when the drawn code is taken, the
+room draws again, up to 100 times (`Server.addRoomWithFreeCode()`). Peers that cannot be
+asked are skipped rather than fail the create, and then only the pod's own codes are checked (see
+[Several Pods](concurrency.md#several-pods)). When no free code is found, `POST /api/createGame`
+answers 503 "The server is full, try again later". An unknown code on `/api/joinGame` gets 404 "Room
+not found" (after asking the other pods, see Rooms on other pods below). A wrong password gets 403
+"invalid room password", and is reported as a denied access (`join`, `wrong_password`).
 
 **Creating and joining:** `POST /api/createGame` answers `{success, playerId, playerToken, roomId,
 roomCode, roomName, roomPassword, canvasSizeX, canvasSizeY}`, and in a training room also the
@@ -92,7 +95,7 @@ answers `{success: true}` or `{success: false, error}`:
 | A stepped room | 409 |
 | A match room (see Rounds below) | 409 "a room with rounds cannot be reset" |
 | A body that is no JSON | 400 "Invalid request format" |
-| A wrong `roomPassword` | 401 "Invalid room password", a denied access (`reset`, `wrong_password`) |
+| A wrong `roomPassword` | 403 "Invalid room password", a denied access (`reset`, `wrong_password`) |
 
 **Stepped rooms:** `POST /api/createGame` accepts `stepped` (bool) and `seed` (optional int64).
 `seed` seeds the room's random source (spawn locations, and the places and kinds of items); without
@@ -239,7 +242,7 @@ order:
 
 | Case | Status |
 |------|--------|
-| Done, or the player is on that team already, in any phase, which sends no update | 200 |
+| Done, or during `playing` queued for the next round, or the player is on that team already, which sends no update unless it takes back a queued move | 200 |
 | No token | 401, a denied access |
 | An unknown room, after passing the request on to the pod that holds it | 404 |
 | A token of nobody in the room | 403 "Player token is not authorized for this room", a denied access |
@@ -250,8 +253,7 @@ order:
 | A spectator | 400 "A spectator has no team" |
 | A [stepped room](training-step.md#stepped-rooms), with or without teams | 409 "Teams are fixed in a training room" |
 | A room without teams, free play and training rooms that are not stepped included | 409 "This room has no teams" |
-| During `playing` | 409 "Teams change only between rounds" |
-| The last player of its team, in any phase but `waiting` | 409 "A team cannot be left empty" |
+| The last player of its team in the next round, in any phase but `waiting` | 409 "A team cannot be left empty" |
 
 The checks from the player on are one hold of `simLock`, after the game master is checked again in
 it. The denied accesses have the operation `set_team`. An accepted move is activity of the room.

@@ -24,19 +24,27 @@ difficulties in an output directory:
     <out>/<difficulty>/challenger-<k>/registry/   its scratch registry
     <out>/<difficulty>/challenger-<k>/spec.yaml   its lineup spec
 
-Champion 0 of a difficulty starts from a new network, against a stationary seat,
-the rule-based bots and a crowd of two varied rule-based bots. Champion k starts
+Without `start_models`, champion 0 of a difficulty starts from a new network, against
+a stationary seat, the rule-based bots and a crowd of two varied rule-based bots. Champion k starts
 from champion k-1, against its own latest snapshot, the lineage's newest three
-champions, the pool and the varied rule-based bot. Its scratch registry starts as a
-copy of its lineage's champions, so the lineage plays only its own champions.
+champions, the pool and the varied rule-based bot. A difficulty's `start_models`,
+shipped models, are its lineage's first champions, so its first run trains the
+champion after them. A challenger run's scratch registry starts as a copy of its
+lineage's champions, so the lineage plays only its own champions.
+
+The settings that decide how a lineage's models are trained are its **recipe**, which
+the config numbers (`recipe_version`). Every snapshot, champion and lineage records
+the version and a fingerprint of the settings (see `bot.training.recipe`), and a start
+whose recipe changed without a higher version is refused.
 """
 
 from __future__ import annotations
 
+import filecmp
 import json
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -60,19 +68,24 @@ from bot.training.lineups.seats import (
 from bot.training.lineups.spec import (
     SCENARIO_REPLACES,
     LineupSpec,
+    LineupSpecError,
     SpecFile,
     load_spec,
 )
 from bot.training.lineups.trainer import (
+    COMMITTED_REGISTRY_DIR,
     GATES_DIR,
     STOP_FILE,
     LineupRunResult,
     LineupTrainer,
 )
+from bot.training.recipe import changed_settings, recipe_fingerprint, recipe_settings
 from bot.training.registry import (
     Difficulty,
     ModelMetadata,
+    ModelNotFoundError,
     ModelRegistry,
+    RecipeVersion,
     StorageBackend,
 )
 
@@ -83,6 +96,9 @@ DIFFICULTIES: tuple[str, ...] = get_args(Difficulty)
 
 LINEAGE_FILE = "lineage.json"
 """A lineage's state in `<out>/<difficulty>/`, replaced whole on each change."""
+
+SPEC_FILE = "spec.yaml"
+"""A challenger run's lineup spec, in its directory."""
 
 LOCK_FILE = "pipeline.lock"
 """Held in `<out>/<difficulty>/` by the pipeline of that difficulty."""
@@ -103,6 +119,7 @@ TEMPLATE_SET_BY_PIPELINE: tuple[str, ...] = (
     "planned_steps",
     "stop_step",
     "scenarios",
+    "recipe",
     *SCENARIO_REPLACES,
 )
 """The lineup spec fields the pipeline sets for each run, refused in its template."""
@@ -163,6 +180,8 @@ class DifficultyConfig(BaseModel):
         decision_steps: Server steps of 4 ticks each decision of its learner spans
         gate: Gate config values laid over the pipeline's gate for this
             difficulty only, such as `{thresholds: {rule_based: 0.7}}`
+        start_models: Shipped models (IDs in `bot2/models/`) that are the lineage's
+            first champions, oldest first; none starts it from a new network
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -170,6 +189,7 @@ class DifficultyConfig(BaseModel):
     name: Difficulty
     decision_steps: int = Field(ge=1)
     gate: dict[str, Any] = Field(default_factory=dict)
+    start_models: list[str] = Field(default_factory=list)
 
     @property
     def decision_ticks(self) -> int:
@@ -181,10 +201,15 @@ class PipelineConfig(BaseModel):
     """A champion pipeline, as its YAML file gives it.
 
     Attributes:
+        recipe_version: The number of its recipe, the settings that decide how its
+            models are trained; raised when one of them changes
         difficulties: The difficulties a run may train, one per run
         champions_per_lineage: Champions after which a lineage is complete
         budget_decisions: Decisions a challenger run may train past its starting
             model before its lineage ends; also where its schedules end
+        later_budget_decisions: The same for the runs after champion 0, which start
+            from a model and need a shorter schedule than a new network (None:
+            budget_decisions)
         seed: The first run's seed; each run adds 1000 times its difficulty's
             place in easy, medium and hard, and its champion number
         scenarios: The scenarios every challenger run's rooms and every gate draw
@@ -195,9 +220,11 @@ class PipelineConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    recipe_version: int = Field(ge=1, strict=True)
     difficulties: list[DifficultyConfig] = Field(min_length=1)
     champions_per_lineage: int = Field(5, ge=1)
     budget_decisions: int = Field(30_000_000, ge=1)
+    later_budget_decisions: int | None = Field(None, ge=1)
     seed: int = Field(0, ge=0)
     scenarios: ScenarioSpec = Field(default_factory=ScenarioSpec)
     gate: GateConfig = Field(default_factory=GateConfig)
@@ -219,6 +246,13 @@ class PipelineConfig(BaseModel):
                     f"{DEFAULT_TICKS_PER_STEP} ticks is a decision every "
                     f"{difficulty.decision_ticks} ticks, above the "
                     f"{MAX_TICKS_PER_STEP} (1 s) a model can record"
+                )
+            if len(set(difficulty.start_models)) != len(difficulty.start_models):
+                raise ValueError(f"{field}.start_models: a model is listed twice")
+            if len(difficulty.start_models) > self.champions_per_lineage:
+                raise ValueError(
+                    f"{field}.start_models: {len(difficulty.start_models)} models, "
+                    f"above champions_per_lineage {self.champions_per_lineage}"
                 )
             if "scenarios" in difficulty.gate:
                 raise ValueError(
@@ -267,6 +301,12 @@ class PipelineConfig(BaseModel):
         values["scenarios"] = self.scenarios.model_dump(mode="json")
         return GateConfig.model_validate(values)
 
+    def budget(self, champion: int) -> int:
+        """The decisions the run of a champion may train past its start."""
+        if champion > 0 and self.later_budget_decisions is not None:
+            return self.later_budget_decisions
+        return self.budget_decisions
+
     def run_seed(self, name: Difficulty, champion: int) -> int:
         """The seed of a difficulty's challenger run for a champion.
 
@@ -275,6 +315,27 @@ class PipelineConfig(BaseModel):
         depend on which difficulties the config lists or in what order.
         """
         return self.seed + 1000 * DIFFICULTIES.index(name) + champion
+
+    def recipe_spec(self, name: Difficulty) -> LineupSpec:
+        """The lineup spec a difficulty's recipe is read from: that of its champion
+        0's run, which has every recipe setting, the network included.
+
+        Raises:
+            ValidationError: If the template does not make a valid spec
+        """
+        return LineupSpec.model_validate(self._run_values(name, 0, [], 0))
+
+    def recipe(self, name: Difficulty) -> RecipeVersion:
+        """A difficulty's recipe version and fingerprint, the same for each of its
+        runs.
+
+        Raises:
+            ValidationError: If the template does not make a valid spec
+        """
+        return RecipeVersion(
+            version=self.recipe_version,
+            fingerprint=recipe_fingerprint(self.recipe_spec(name)),
+        )
 
     def challenger_values(
         self, name: Difficulty, champion: int, champions: list[str], start_steps: int
@@ -287,23 +348,42 @@ class PipelineConfig(BaseModel):
             champions: The lineage's champions so far, from champion 0; the run
                 needs the first `champion` of them
             start_steps: The steps of its starting model (0 for champion 0)
+
+        Raises:
+            ValidationError: If the template does not make a valid spec
         """
+        values = self._run_values(name, champion, champions, start_steps)
+        values["recipe"] = self.recipe(name).model_dump(mode="json")
+        return values
+
+    def _run_values(
+        self, name: Difficulty, champion: int, champions: list[str], start_steps: int
+    ) -> dict[str, Any]:
+        """`challenger_values` without the recipe."""
         previous = champions[:champion][::-1][:MAX_PREVIOUS]
+        gate = self.gate_config(name)
+        budget = self.budget(champion)
         values = dict(self.challenger)
         values.update(
             decision_steps=self.difficulty(name).decision_steps,
-            planned_steps=start_steps + self.budget_decisions,
-            stop_step=start_steps + self.budget_decisions,
+            planned_steps=start_steps + budget,
+            stop_step=start_steps + budget,
             seed=self.run_seed(name, champion),
             scenarios=self.scenarios.model_dump(mode="json"),
-            lineups=challenger_lineups(previous),
+            lineups=challenger_lineups(
+                previous,
+                kill_target=self.challenger.get("kill_target") is not None,
+                combinations=gate.combinations is not None,
+                imitation=self.challenger.get("imitation") is not None,
+            ),
             gate={
-                "config": self.gate_config(name).model_dump(mode="json"),
+                "config": gate.model_dump(mode="json"),
                 "previous": previous,
             },
         )
         if champion > 0:
             values.pop("network", None)
+            values.pop("imitation", None)
             values["init_model_id"] = previous[0]
         return values
 
@@ -320,29 +400,72 @@ class PipelineConfig(BaseModel):
         )
 
 
-def challenger_lineups(previous: list[str]) -> list[list[list[str]]]:
-    """A challenger run's lineups, from the lineage's previous champions, newest
-    first (none for champion 0).
+LineupValue = list[list[str]] | dict[str, Any]
+"""A lineup as a spec file has it: its seats, or a mapping (a kill-target lineup or a
+team lineup)."""
+
+
+def challenger_lineups(
+    previous: list[str],
+    *,
+    kill_target: bool = False,
+    combinations: bool = False,
+    imitation: bool = False,
+) -> list[LineupValue]:
+    """A challenger run's lineups, as the values of its spec file.
 
     Champion 0: a stationary seat, the rule-based bot, the varied rule-based bot,
-    and a free-for-all of two varied rule-based bots. Champion k: the run's latest
+    and a free-for-all of two varied rule-based bots. With imitation, the network has no
+    need of a standing target to learn from, and plays one life against the rule-based
+    bot, as the gate does, in place of the stationary seat. Champion k: the run's latest
     snapshot, a seat of the newest three champions, the pool, the varied
     rule-based bot, and a free-for-all of champion k-1 and the pool.
+
+    With a kill target every lineup plays to it except those of a format the gate
+    plays: the previous champions' seat, the rule-based bot's in the runs below, the
+    free-for-all with the most opponents, and 2v2. A run that never plays one life
+    against the rule-based bot loses the strength in it that its gate asks for (#513).
+    A gate with combinations plays free-for-alls of up to three opponents and
+    2v2, so champion k's run then has three more lineups: the rule-based bot, a
+    free-for-all of champion k-1, champion k-2 (k-1 again without one) and the pool,
+    and 2v2 with the run's latest snapshot against champion k-1 and the pool.
+
+    Args:
+        previous: The lineage's previous champions, newest first (none for
+            champion 0)
+        kill_target: Whether the run's spec has a `kill_target` block
+        combinations: Whether the run's gate has `combinations`; without a kill
+            target it changes nothing
+        imitation: Whether champion 0 starts by imitating the rule-based bot
     """
+
+    def to_target(*seats: list[str]) -> LineupValue:
+        """A lineup that plays to the kill target, if there is one."""
+        return {"seats": list(seats), "kill_target": True} if kill_target else [*seats]
+
     if not previous:
         return [
-            [[STATIONARY]],
-            [[RULE_BASED]],
-            [[RULE_BASED_VARIED]],
+            [[RULE_BASED]] if imitation else to_target([STATIONARY]),
+            to_target([RULE_BASED]),
+            to_target([RULE_BASED_VARIED]),
             [[RULE_BASED_VARIED], [RULE_BASED_VARIED]],
         ]
-    return [
-        [[LATEST]],
+    newest, second = previous[0], previous[min(1, len(previous) - 1)]
+    more = kill_target and combinations
+    lineups: list[LineupValue] = [
+        to_target([LATEST]),
         [list(previous)],
-        [[POOL]],
-        [[RULE_BASED_VARIED]],
-        [[previous[0]], [POOL]],
+        to_target([POOL]),
+        to_target([RULE_BASED_VARIED]),
+        to_target([newest], [POOL]) if more else [[newest], [POOL]],
     ]
+    if more:
+        lineups += [
+            [[RULE_BASED]],
+            [[newest], [second], [POOL]],
+            {"teammates": [[LATEST]], "opponents": [[newest], [POOL]]},
+        ]
+    return lineups
 
 
 def load_pipeline_config(path: str | Path) -> PipelineConfig:
@@ -364,6 +487,21 @@ def load_pipeline_config(path: str | Path) -> PipelineConfig:
         raise PipelineConfigError(f"{path}: {e}") from e
 
 
+class LineageRecipe(RecipeVersion):
+    """The recipe of one of a lineage's champions.
+
+    Attributes:
+        settings: Every setting of the recipe (`recipe_settings`), to name what
+            changed since; None if the champion's run is not there to read them from
+    """
+
+    settings: dict[str, Any] | None = None
+
+    def is_recipe(self, recipe: RecipeVersion) -> bool:
+        """Whether it has a recipe's version and fingerprint."""
+        return (self.version, self.fingerprint) == (recipe.version, recipe.fingerprint)
+
+
 class LineageState(BaseModel):
     """A lineage, as `<out>/<difficulty>/lineage.json` records it.
 
@@ -372,12 +510,33 @@ class LineageState(BaseModel):
     Attributes:
         champions: Its champions' IDs in the champions registry, from champion 0
         end: How it ended, or None while it goes on
+        start_models: The difficulty's `start_models` when it began, or None in a
+            file written before they were recorded
+        recipes: Each champion's recipe, in the order of `champions`; None for one
+            that records none. A file written before they were recorded has none
     """
 
     model_config = ConfigDict(extra="forbid")
 
     champions: list[str] = Field(default_factory=list)
     end: LineageEnd | None = None
+    start_models: list[str] | None = None
+    recipes: list[LineageRecipe | None] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_recipe_per_champion(self) -> LineageState:
+        missing = len(self.champions) - len(self.recipes)
+        if missing < 0:
+            raise ValueError(
+                f"recipes: {len(self.recipes)} for {len(self.champions)} champions"
+            )
+        self.recipes.extend([None] * missing)
+        return self
+
+    @property
+    def newest_recipe(self) -> LineageRecipe | None:
+        """The recipe of its newest champion that records one."""
+        return next((r for r in reversed(self.recipes) if r is not None), None)
 
 
 @dataclass(frozen=True)
@@ -415,12 +574,12 @@ TrainerFactory = Callable[[ChallengerRun], ChallengerTrainer]
 
 
 def lineup_trainer_factory(
-    server_url: str, device: str = "auto", **options: Any
+    server_url: str | Sequence[str], device: str = "auto", **options: Any
 ) -> TrainerFactory:
     """The default trainer: a `LineupTrainer` on the game server.
 
     Args:
-        server_url: The game server's base URL
+        server_url: The game server's base URL, or several servers' (`LineupTrainer`)
         device: Torch device of the learner
         options: More of `LineupTrainer`'s keyword arguments, such as fake
             environments in tests
@@ -482,8 +641,13 @@ class ChampionPipeline:
         *,
         difficulty: str,
         resume: bool = False,
+        shipped_models: str | Path = COMMITTED_REGISTRY_DIR,
     ) -> None:
         """
+        Args:
+            shipped_models: The registry of the difficulty's `start_models`, which
+                is only read
+
         Raises:
             PipelineConfigError: If the config does not list the difficulty;
                 nothing is written
@@ -499,6 +663,7 @@ class ChampionPipeline:
         self.out_dir = Path(out_dir)
         self._trainer_factory = trainer_factory
         self._resume = resume
+        self._shipped_models = Path(shipped_models)
         self.lineage = LineageState()
 
     @property
@@ -534,8 +699,8 @@ class ChampionPipeline:
             PipelineLockedError: If another pipeline of the difficulty runs on the
                 directory
             PipelineStateError: If the directory was made by the sequential
-                pipeline, holds a STOP file, or holds the lineage and resume is
-                not set
+                pipeline, holds a STOP file, holds the lineage and resume is
+                not set, or holds a lineage the config's recipe does not fit
             PromotionError: If a champion would be promoted twice
             Whatever a run raises, after it saved its checkpoint
         """
@@ -584,24 +749,269 @@ class ChampionPipeline:
             json.dumps(self.lineage.model_dump(mode="json"), indent=2) + "\n",
         )
 
+    def _missing_start_models(self, champions: ModelRegistry) -> list[tuple[int, str]]:
+        """The difficulty's start models the champions registry does not hold yet as
+        the lineage's first champions, each with its champion number.
+
+        Raises:
+            PipelineStateError: If a start model is not a shipped model, or decides
+                at another interval than the difficulty, or the lineage did not
+                begin with these start models
+        """
+        start_models = self.difficulty.start_models
+        recorded = self.lineage.start_models
+        if recorded is not None and recorded != start_models:
+            raise PipelineStateError(
+                f"start_models: the {self.name} lineage in {self.out_dir} began with "
+                f"{recorded}, not {start_models}; restore the list or choose another "
+                "--out"
+            )
+        shipped = ModelRegistry(self._shipped_models)
+        for model_id in start_models:
+            try:
+                ticks = shipped.get_metadata(model_id).decision_ticks
+            except ModelNotFoundError:
+                raise PipelineStateError(
+                    f"start_models: {model_id} is not in {self._shipped_models}"
+                ) from None
+            if ticks != self.difficulty.decision_ticks:
+                raise PipelineStateError(
+                    f"start_models: {model_id} decides every {ticks} ticks, "
+                    f"{self.name} every {self.difficulty.decision_ticks}"
+                )
+        held = {
+            m.champion: m for m in champions.list_models() if m.difficulty == self.name
+        }
+        missing: list[tuple[int, str]] = []
+        for number, model_id in enumerate(start_models):
+            champion = held.get(number)
+            if champion is None:
+                missing.append((number, model_id))
+            elif not filecmp.cmp(
+                shipped.registry_path / shipped.get_metadata(model_id).checkpoint_path,
+                champions.registry_path / champion.checkpoint_path,
+                shallow=False,
+            ):
+                raise PipelineStateError(
+                    f"start_models: {self.name} champion {number} in "
+                    f"{champions.registry_path}, {champion.model_id}, is not a copy "
+                    f"of {model_id}; restore the list or choose another --out"
+                )
+        if missing and recorded is None and self.lineage_file.exists():
+            raise PipelineStateError(
+                f"start_models: the {self.name} lineage in {self.out_dir} began "
+                f"without {missing[0][1]}; remove the list or choose another --out"
+            )
+        return missing
+
+    def _copy_start_models(
+        self, champions: ModelRegistry, missing: list[tuple[int, str]]
+    ) -> None:
+        """Record the difficulty's start models as the lineage's, and copy the missing
+        ones into the champions registry as its first champions."""
+        shipped = ModelRegistry(self._shipped_models)
+        # Recorded before the first copy, so a start cut short here is finished by
+        # the next one.
+        self.lineage.start_models = list(self.difficulty.start_models)
+        self._save_state()
+        for number, model_id in missing:
+            champions.register_copy(
+                shipped,
+                model_id,
+                notes=f"{self.name} champion {number}, the shipped {model_id}",
+                difficulty=self.name,
+                champion=number,
+            )
+
     def _adopt_champions(self, champions: ModelRegistry) -> None:
-        """Add the lineage's champions the registry holds and `lineage.json` does
-        not. Other difficulties' champions are left alone."""
-        by_number: dict[int | None, str] = {
-            m.champion: m.model_id
-            for m in champions.list_models()
-            if m.difficulty == self.name
+        """Add the lineage's champions the registry holds and the lineage does not,
+        without saving it. Other difficulties' champions are left alone."""
+        by_number: dict[int | None, ModelMetadata] = {
+            m.champion: m for m in champions.list_models() if m.difficulty == self.name
         }
         while len(self.lineage.champions) in by_number:
-            model_id = by_number[len(self.lineage.champions)]
+            metadata = by_number[len(self.lineage.champions)]
             logger.info(
                 "Adopting %s champion %d, %s, from the champions registry",
                 self.name,
                 len(self.lineage.champions),
-                model_id,
+                metadata.model_id,
             )
-            self.lineage.champions.append(model_id)
-        self._save_state()
+            self._add_champion(metadata)
+
+    def _add_champion(self, metadata: ModelMetadata) -> None:
+        """Add the lineage's next champion, with its recipe, without saving it."""
+        self.lineage.recipes.append(
+            self._recorded_recipe(len(self.lineage.champions), metadata.recipe)
+        )
+        self.lineage.champions.append(metadata.model_id)
+
+    # ------------------------------------------------------------------
+    # The recipe
+    # ------------------------------------------------------------------
+
+    def _recorded_recipe(
+        self, k: int, recipe: RecipeVersion | None
+    ) -> LineageRecipe | None:
+        """A champion's recipe with the settings of its run, read from the run's
+        spec if that is there and of the same recipe."""
+        if recipe is None:
+            return None
+        run = self._run_recipe(k)
+        if run is not None and run.is_recipe(recipe):
+            return run
+        return LineageRecipe(**recipe.model_dump())
+
+    def _run_recipe(self, k: int) -> LineageRecipe | None:
+        """The recipe in the spec of a challenger run, with its settings; None if the
+        run is not there, records none, or has a spec that is not valid any more
+        (resuming the run refuses that one)."""
+        path = self.run_dir(k) / SPEC_FILE
+        try:
+            spec = load_spec(path).spec
+        except (FileNotFoundError, LineupSpecError):
+            return None
+        if spec.recipe is None:
+            return None
+        return LineageRecipe(**spec.recipe.model_dump(), settings=recipe_settings(spec))
+
+    def _check_recipe(
+        self, champions: ModelRegistry, missing: list[tuple[int, str]]
+    ) -> None:
+        """Refuse a config whose recipe does not fit the lineage's: other settings
+        under the same version, a lower version, a higher one while a run is
+        unfinished, or another network than its newest champion's. A lineage that
+        records no recipe is only held to the network, that of its champion 0's run
+        included while that is unfinished.
+
+        A run is unfinished if --resume would train it on: it has a checkpoint and no
+        snapshot that passed. One without a checkpoint is started again, and one that
+        passed waits only for its promotion.
+
+        Args:
+            champions: The champions registry
+            missing: The start models still to be copied there
+
+        Raises:
+            PipelineStateError: Naming what changed; nothing was written
+        """
+        k = len(self.lineage.champions)
+        directory = self.run_dir(k)
+        champion, newest, unfinished = self._newest_recorded(champions, missing)
+        if champion is not None:
+            self._check_network(
+                champion.hyperparameters.get("network"),
+                f"its newest champion or passing snapshot, {champion.model_id}",
+            )
+        if newest is None:
+            if unfinished:
+                if champion is None and (directory / SPEC_FILE).is_file():
+                    # Champion 0's run from before recipes, with no champion yet:
+                    # only its spec holds the network.
+                    spec = load_spec(directory / SPEC_FILE).spec
+                    network = spec.network and spec.network.model_dump(mode="json")
+                    self._check_network(network, f"the unfinished run in {directory}")
+                logger.info(
+                    "%s began before recipe versions: it goes on with the settings of "
+                    "its %s, and its champion will be unversioned",
+                    directory,
+                    SPEC_FILE,
+                )
+            return
+
+        recipe = self.config.recipe(self.name)
+        where = f"the {self.name} lineage in {self.out_dir}"
+        if recipe.version < newest.version:
+            raise PipelineStateError(
+                f"recipe_version: {recipe.version} is lower than {newest.version}, the "
+                f"newest of {where}; restore that recipe, or raise the version above it"
+            )
+        if recipe.version == newest.version:
+            if newest.is_recipe(recipe):
+                return
+            raise PipelineStateError(
+                f"recipe_version: {where} was trained with other settings under version "
+                f"{recipe.version}: {self._describe_change(newest)}. Restore the "
+                "settings, or raise recipe_version"
+                + (f" once the run in {directory} is finished" if unfinished else "")
+            )
+        if unfinished:
+            raise PipelineStateError(
+                f"recipe_version: raised to {recipe.version} with a run unfinished in "
+                f"{directory}: finish it on the config it began with, or delete the "
+                f"directory to train champion {k} again"
+            )
+
+    def _newest_recorded(
+        self, champions: ModelRegistry, missing: list[tuple[int, str]]
+    ) -> tuple[ModelMetadata | None, LineageRecipe | None, bool]:
+        """What a config is compared with: the lineage's newest champion, the newest
+        recipe recorded, and whether the current run is unfinished (`_check_recipe`).
+
+        A start model still to be copied, and the current run's snapshot that passed,
+        count as champions. The recipe is the current run's if it is unfinished and
+        records one.
+        """
+        newest = self.lineage.newest_recipe
+        if missing:
+            number, model_id = missing[-1]
+            start = ModelRegistry(self._shipped_models).get_metadata(model_id)
+            return start, self._recorded_recipe(number, start.recipe) or newest, False
+
+        k = len(self.lineage.champions)
+        by_id = {m.model_id: m for m in champions.list_models()}
+        champion = by_id.get(self.lineage.champions[-1]) if k else None
+        if not self._resume or self.lineage.end is not None:
+            return champion, newest, False
+        directory = self.run_dir(k)
+        passed = self._passed_snapshot(directory, k)
+        if passed is not None:
+            return passed, self._recorded_recipe(k, passed.recipe) or newest, False
+        if newest_checkpoint(directory) is None:
+            return champion, newest, False
+        return champion, self._run_recipe(k) or newest, True
+
+    def _describe_change(self, recorded: LineageRecipe) -> str:
+        """The settings that differ from a recorded recipe's, with both values."""
+        if recorded.settings is None:
+            return "its settings were not recorded, only their fingerprint"
+        changes = changed_settings(
+            recorded.settings, self.config.recipe_spec(self.name)
+        )
+        if not changes:
+            return (
+                "every setting has its recorded value, so a default changed in the code"
+            )
+        return "; ".join(changes)
+
+    def _check_network(self, recorded: Any, owner: str) -> None:
+        """Refuse a config whose network is not the one a lineage has, which every
+        later champion keeps.
+
+        Args:
+            recorded: The lineage's network, as a model's hyperparameters hold it;
+                anything but a mapping, as where none was recorded, is not checked
+            owner: What it is the network of, for the error
+
+        Raises:
+            PipelineStateError: Naming each value that differs
+        """
+        network = self.config.recipe_spec(self.name).network
+        if not isinstance(recorded, dict) or network is None:
+            return
+        # A network recorded before there were kinds is an mlp.
+        recorded = {"kind": "mlp", **recorded}
+        changes = [
+            f"{name} {json.dumps(recorded[name])} -> {json.dumps(value)}"
+            for name, value in network.model_dump(mode="json").items()
+            if name in recorded and recorded[name] != value
+        ]
+        if changes:
+            raise PipelineStateError(
+                f"network: {', '.join(changes)}: the {self.name} lineage in "
+                f"{self.out_dir} keeps the network of {owner}, whatever the "
+                "recipe_version; restore it, or choose another --out for a new lineage"
+            )
 
     # ------------------------------------------------------------------
     # The lineage
@@ -624,7 +1034,14 @@ class ChampionPipeline:
         self._check_stop_files()
         self._load_state()
         champions = ModelRegistry(self.champions_path)
+        # Nothing is written before every check has passed.
+        missing = self._missing_start_models(champions)
         self._adopt_champions(champions)
+        self._check_recipe(champions, missing)
+        self._copy_start_models(champions, missing)
+        # Adds the start models just copied.
+        self._adopt_champions(champions)
+        self._save_state()
         name, lineage = self.name, self.lineage
         # The first run is the one a stop left, continued; every later one is new.
         resume_run = self._resume
@@ -640,7 +1057,7 @@ class ChampionPipeline:
             resume_run = False
             if result.passed is not None:
                 model_id = self._promote(champions, k, result.passed)
-                lineage.champions.append(model_id)
+                self._add_champion(champions.get_metadata(model_id))
                 self._save_state()
             elif result.stopped or result.interrupted:
                 logger.info("Stopped in %s; continue with --resume", self.run_dir(k))
@@ -653,7 +1070,7 @@ class ChampionPipeline:
                     name,
                     lineage.end,
                     k,
-                    f"{self.config.budget_decisions:,}",
+                    f"{self.config.budget(k):,}",
                 )
                 self._save_state()
 
@@ -689,7 +1106,7 @@ class ChampionPipeline:
             if model_id not in held:
                 champions.copy_model(model_id, scratch)
 
-        spec_path = directory / "spec.yaml"
+        spec_path = directory / SPEC_FILE
         if checkpoint is None or not spec_path.exists():
             start_steps = (
                 0

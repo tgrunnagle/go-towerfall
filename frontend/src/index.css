@@ -23,6 +23,7 @@ body {
 
 .btn,
 .mute-button,
+.role-button,
 .exit-button {
   padding: 0.15rem 0.75rem;
   border: calc(5 * var(--art-px)) solid transparent;
@@ -39,6 +40,7 @@ body {
 
 .btn:hover,
 .mute-button:hover,
+.role-button:hover,
 .exit-button:hover {
   filter: brightness(1.12);
 }

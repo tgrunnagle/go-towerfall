@@ -37,10 +37,9 @@ from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
-from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecEnv
 
@@ -65,10 +64,13 @@ from bot.training.champion_gate import (
     CellResult,
     ChampionGate,
     EnvCellPlayer,
+    GateCell,
     GateConfig,
+    GateKillTarget,
     GateResult,
     server_layouts,
 )
+from bot.training.imitation import ImitationPPO
 from bot.training.lineups.numpy_policy import PolicyWeights, export_weights
 from bot.training.lineups.seats import (
     LATEST,
@@ -80,12 +82,13 @@ from bot.training.lineups.seats import (
 from bot.training.lineups.spec import (
     LearningRateSchedule,
     Lineup,
+    LineupSpecError,
     Rewards,
     SpecFile,
     TeamLineup,
     check_spec,
-    lineup_label,
     opponent_seats,
+    plays_kill_target,
     teammate_seats,
 )
 from bot.training.lineups.vec_env import LineupVecEnv
@@ -116,6 +119,9 @@ logger = logging.getLogger(__name__)
 COMMITTED_REGISTRY_DIR = Path(__file__).resolve().parents[4] / "models"
 """The committed registry, `bot2/models/` (the shipped models), which runs must not
 write to."""
+
+MAX_SERVER_ROOMS = 256
+"""The most stepped rooms a game server holds at once (its MaxSteppedRooms)."""
 
 LOG_INTERVAL_ROLLOUTS = 50
 """Rollouts between the log lines of each lineup's win rate."""
@@ -240,6 +246,19 @@ def is_committed_registry(path: str | Path) -> bool:
     return normal(Path(path)) == normal(COMMITTED_REGISTRY_DIR)
 
 
+PlayedKey = tuple[tuple[str, ...], bool, GateKillTarget | None]
+"""An opponent cell of a gate: its opponents, whether it is 2v2, and its kill target."""
+
+
+class _Finished(NamedTuple):
+    """What the progress lines count of a finished training episode."""
+
+    won: bool
+    kills: int
+    deaths: int
+    steps: int
+
+
 @dataclass
 class LineupRunResult:
     """What a run did.
@@ -250,6 +269,7 @@ class LineupRunResult:
         interrupted: Whether it ended on Ctrl+C
         stopped: Whether a STOP file ended it
         passed: The snapshot that passed the spec's gate and stopped the run
+        lineups: The spec's lineups for display (`LineupSpec.lineup_labels`)
         episodes: Training episodes finished in each lineup's rooms
         scenarios: Training episodes finished in each scenario, from the
             episodes' infos
@@ -260,6 +280,7 @@ class LineupRunResult:
     interrupted: bool = False
     stopped: bool = False
     passed: ModelMetadata | None = None
+    lineups: list[str] = field(default_factory=list)
     episodes: list[int] = field(default_factory=list)
     scenarios: Counter[Scenario] = field(default_factory=Counter)
 
@@ -291,7 +312,7 @@ class _Run:
     pool: OpponentPool
     start: ModelMetadata | None
     env: LineupVecEnv
-    learner: PPO
+    learner: ImitationPPO
 
 
 class _EndRun(Exception):  # noqa: N818  a signal, not an error
@@ -340,7 +361,7 @@ class LineupTrainer:
         *,
         registry_path: str | Path,
         out_dir: str | Path,
-        server_url: str,
+        server_url: str | Sequence[str],
         init_model_id: str | None = None,
         stop_after: int | None = None,
         resume: str | Path | None = None,
@@ -359,7 +380,9 @@ class LineupTrainer:
             registry_path: The run's registry, any registry of matching models
                 that holds the starting model
             out_dir: Where checkpoints go, and where a STOP file stops the run
-            server_url: The game server's base URL
+            server_url: The game server's base URL, or several servers' that share
+                the workers in turn; the last, which has the fewest, also runs the
+                evaluations and gates
             init_model_id: The starting model, in place of the spec's
             stop_after: Steps to train from the starting model's steps, in place
                 of the spec's stop step
@@ -368,18 +391,22 @@ class LineupTrainer:
             worker_env_factory: Builds each worker's environment; a module-level
                 function, since it is sent to the worker
             eval_env_factory: Builds each evaluation's environment (stepped rooms
-                on `server_url` if None)
+                on the last server if None)
             context: The multiprocessing context of the workers (spawn if None)
             stop_file: A file whose presence stops the run (STOP in out_dir if
                 None)
             gate_player_factory: Builds each snapshot gate's cell player (the
-                gate's rooms on `server_url` if None)
+                gate's rooms on the last server if None)
             gate_layouts: Each map's layout, for the gate (read from
-                `server_url` if None)
+                the last server if None)
 
         Raises:
             CommittedRegistryError: If the registry is `bot2/models/`
+            ValueError: If server_url names no server
         """
+        server_urls = [server_url] if isinstance(server_url, str) else [*server_url]
+        if not server_urls:
+            raise ValueError("server_url: needs at least one game server")
         if is_committed_registry(registry_path):
             raise CommittedRegistryError(
                 f"The registry {registry_path} is bot2/models/, the shipped models, "
@@ -390,23 +417,23 @@ class LineupTrainer:
         self.spec = spec_file.spec
         self._registry_path = Path(registry_path)
         self._out_dir = Path(out_dir)
-        self._server_url = server_url
+        self._server_urls = server_urls
         self._init_model_id = init_model_id or self.spec.init_model_id
         self._stop_after = stop_after
         self._resume = None if resume is None else Path(resume)
         self._device = device
         self._worker_env_factory = worker_env_factory
         self._eval_env_factory = eval_env_factory or stepped_eval_env_factory(
-            server_url
+            server_urls[-1]
         )
         self._context = context
         self._stop_file = (
             self._out_dir / STOP_FILE if stop_file is None else Path(stop_file)
         )
         self._gate_player_factory = gate_player_factory or env_gate_player_factory(
-            server_url
+            server_urls[-1]
         )
-        self._gate_layouts = gate_layouts or (lambda: server_layouts(server_url))
+        self._gate_layouts = gate_layouts or (lambda: server_layouts(server_urls[-1]))
         self._layouts: dict[str, list[str]] = {}
 
         self.latest: str | None = self._init_model_id
@@ -419,7 +446,7 @@ class LineupTrainer:
         self._started = 0.0
         self._first_step = 0
         self._completed_episodes = 0
-        self._recent: list[deque[tuple[str | None, int]]] = []
+        self._recent: list[deque[_Finished]] = []
         self._result = LineupRunResult()
 
     @property
@@ -433,7 +460,7 @@ class LineupTrainer:
         return None if self._run is None else self._run.env
 
     @property
-    def learner(self) -> PPO | None:
+    def learner(self) -> ImitationPPO | None:
         """The model being trained, once `run` has loaded it."""
         return None if self._run is None else self._run.learner
 
@@ -455,7 +482,7 @@ class LineupTrainer:
         and the workers are closed in every case.
 
         Raises:
-            LineupSpecError: If the spec does not fit the registry
+            LineupSpecError: If the spec does not fit the registry or its servers
             SteppedEnvError: If the spec has a gate and the server's maps cannot
                 be read
             WorkerError: If a worker failed, with its traceback
@@ -469,15 +496,42 @@ class LineupTrainer:
     # Setup
     # ------------------------------------------------------------------
 
+    def _check_server_rooms(self) -> None:
+        """Refuse a run whose rooms do not fit its servers, which would otherwise fail
+        only at its first snapshot, when the evaluation's rooms join the workers'.
+
+        Raises:
+            LineupSpecError: If a server would hold more than MAX_SERVER_ROOMS
+        """
+        spec = self.spec
+        workers = len(spec.lineups) * spec.workers_per_lineup
+        servers = len(self._server_urls)
+        evaluated = (
+            min(spec.rooms_per_worker, spec.eval_episodes)
+            if spec.gate is None
+            else spec.gate.config.num_envs
+        )
+        # The workers are dealt in turn, so the last server never has the most.
+        first = -(-workers // servers) * spec.rooms_per_worker
+        last = workers // servers * spec.rooms_per_worker + evaluated
+        if max(first, last) > MAX_SERVER_ROOMS:
+            raise LineupSpecError(
+                f"rooms_per_worker: {workers} workers of {spec.rooms_per_worker} rooms "
+                f"on {servers} game server(s) put up to {max(first, last)} rooms on "
+                f"one, with the {evaluated} of a snapshot's evaluation on the last; a "
+                f"server holds at most {MAX_SERVER_ROOMS}. Give more servers or "
+                "fewer rooms"
+            )
+
     def _prepare(self) -> None:
         """Check the spec, start the workers and load the learner."""
+        self._check_server_rooms()
         registry = ModelRegistry(self._registry_path)
         registry.check_model_files()
         policies = FrozenPolicies(registry, "cpu")
         start = check_spec(
             self.spec,
             registry,
-            policies,
             init_model_id=self._init_model_id,
             stop_after=self._stop_after,
         )
@@ -512,8 +566,10 @@ class LineupTrainer:
         except BaseException:
             env.close()
             raise
+        learner.imitation = self.spec.imitation
         self._run = _Run(registry, policies, pool, start, env, learner)
         self._recent = [deque(maxlen=RECENT_EPISODES) for _ in self.spec.lineups]
+        self._result.lineups = self.spec.lineup_labels()
         self._result.episodes = [0] * len(self.spec.lineups)
         self._init_progress()
 
@@ -560,15 +616,22 @@ class LineupTrainer:
             model_id: policies.decision_ticks(model_id) for model_id in needed
         }
         spec = self.spec
+        # Each lineup's kill-target settings, or None for one life or last standing
+        targets = [
+            spec.kill_target if plays_kill_target(lineup) else None
+            for lineup in spec.lineups
+        ]
+        workers = spec.workers_per_lineup
         return [
             WorkerConfig(
                 index=index,
-                url=self._server_url,
+                url=self._server_urls[index % len(self._server_urls)],
                 num_envs=spec.rooms_per_worker,
                 seed=spec.seed,
                 lineup=tuple(tuple(seat) for seat in opponent_seats(lineup)),
                 teammates=tuple(tuple(seat) for seat in teammate_seats(lineup)),
-                max_episode_steps=spec.max_episode_steps,
+                kill_target=None if target is None else target.kills,
+                max_episode_steps=(target or spec).max_episode_steps,
                 decision_steps=spec.decision_steps,
                 reward=self._lineup_reward(lineup).model_dump(),
                 sampling=spec.opponent_sampling.to_sampling(),
@@ -578,18 +641,30 @@ class LineupTrainer:
                 # no seat reads it then, as `latest` needs init_model_id.
                 pool=PoolState(list(pool.model_ids), self.latest or ""),
                 room_settings=spec.room_settings,
-                scenarios=spec.scenario_settings,
+                scenarios=(
+                    spec.scenario_settings
+                    if target is None
+                    else spec.kill_target_scenario_settings
+                ),
                 scenario_episodes=spec.scenario_episodes,
                 env_factory=self._worker_env_factory,
+                imitate=spec.imitation is not None,
             )
-            for index, lineup in enumerate(spec.lineups)
+            for index, (lineup, target) in enumerate(
+                each
+                for each in zip(spec.lineups, targets, strict=True)
+                for _ in range(workers)
+            )
         ]
 
     def _lineup_reward(self, lineup: Lineup) -> Rewards:
-        """The reward of a lineup's rooms: the team, free-for-all or 1v1 reward."""
+        """The reward of a lineup's rooms: the kill-target, team, free-for-all or 1v1
+        reward."""
+        if self.spec.kill_target is not None and plays_kill_target(lineup):
+            return self.spec.kill_target.reward
         if isinstance(lineup, TeamLineup):
             return self.spec.team_reward
-        if len(lineup) > 1:
+        if len(opponent_seats(lineup)) > 1:
             return self.spec.free_for_all_reward
         return self.spec.one_v_one_reward
 
@@ -598,7 +673,7 @@ class LineupTrainer:
 
     def _load_learner(
         self, registry: ModelRegistry, start: ModelMetadata | None, env: LineupVecEnv
-    ) -> PPO:
+    ) -> ImitationPPO:
         """The learner: the checkpoint to resume, the starting model, or a new
         network."""
         learning_rate = LearningRate(
@@ -610,7 +685,7 @@ class LineupTrainer:
             path = registry.registry_path / start.checkpoint_path
         else:
             return self._new_learner(env, learning_rate)
-        learner = PPO.load(
+        learner = ImitationPPO.load(
             path,
             env=env,
             device=self._device,
@@ -633,7 +708,9 @@ class LineupTrainer:
         )
         return learner
 
-    def _new_learner(self, env: LineupVecEnv, learning_rate: LearningRate) -> PPO:
+    def _new_learner(
+        self, env: LineupVecEnv, learning_rate: LearningRate
+    ) -> ImitationPPO:
         """A new network of the spec's `network`, at step 0, with `PPOConfig`'s
         defaults for the PPO settings the spec leaves out."""
         network = self.spec.network
@@ -645,9 +722,10 @@ class LineupTrainer:
             "ent_coef": self.spec.entropy.start,
             "device": self._device,
         }
-        learner = PPO("MlpPolicy", env, seed=self.spec.seed, **kwargs)
+        learner = ImitationPPO("MlpPolicy", env, seed=self.spec.seed, **kwargs)
         logger.info(
-            "New learner: hidden sizes %s, %s",
+            "New learner: %s, hidden sizes %s, %s",
+            config.network.kind,
             list(config.network.hidden_sizes),
             config.network.activation,
         )
@@ -682,10 +760,11 @@ class LineupTrainer:
         state = self._state
         try:
             logger.info(
-                "Training from %s steps to %s, %d lineups of %d rooms",
+                "Training from %s steps to %s, %d lineups of %d x %d rooms",
                 f"{self.steps:,}",
                 f"{self.stop_step:,}",
                 len(self.spec.lineups),
+                self.spec.workers_per_lineup,
                 self.spec.rooms_per_worker,
             )
             try:
@@ -713,7 +792,12 @@ class LineupTrainer:
     def on_update_boundary(self) -> None:
         """Before each rollout: entropy, snapshot, checkpoint and logging."""
         steps = self.steps
-        self._state.learner.ent_coef = self._entropy(steps)
+        learner = self._state.learner
+        learner.ent_coef = self._entropy(steps)
+        if learner.imitation is not None and steps >= learner.imitation.end:
+            logger.info("Imitation ends at %s steps", f"{steps:,}")
+            self._state.env.stop_imitating()
+            learner.imitation = None
         if steps // self.spec.snapshot_interval > self._multiples_done:
             self._take_snapshot()
             self._multiples_done = steps // self.spec.snapshot_interval
@@ -726,7 +810,8 @@ class LineupTrainer:
 
     def on_step(self, dones: np.ndarray, infos: list[dict[str, Any]]) -> bool:
         """After each step: record finished episodes; whether to go on."""
-        rooms = self.spec.rooms_per_worker
+        self._state.learner.record_labels(infos)
+        rooms = self.spec.rooms_per_worker * self.spec.workers_per_lineup
         for i in np.flatnonzero(dones):
             episode = infos[i].get("episode")
             if episode is None:
@@ -735,7 +820,12 @@ class LineupTrainer:
             lineup = int(i) // rooms
             self._result.episodes[lineup] += 1
             self._recent[lineup].append(
-                (episode.get("outcome"), int(episode.get("l", 0)))
+                _Finished(
+                    won=episode.get("outcome") == "win",
+                    kills=int(episode.get("kills", 0)),
+                    deaths=int(episode.get("deaths", 0)),
+                    steps=int(episode.get("l", 0)),
+                )
             )
             scenario = episode.get("scenario")
             if scenario:
@@ -750,15 +840,16 @@ class LineupTrainer:
         seconds = max(time.monotonic() - self._started, 1e-6)
         rate = (self.steps - self._first_step) / seconds
         logger.info("%s steps, %.0f/s", f"{self.steps:,}", rate)
-        for lineup, episodes in zip(self.spec.lineups, self._recent, strict=True):
+        for label, episodes in zip(self._result.lineups, self._recent, strict=True):
             if episodes:
-                wins = sum(outcome == "win" for outcome, _ in episodes)
-                length = sum(steps for _, steps in episodes) / len(episodes)
+                count = len(episodes)
                 logger.info(
-                    "  %6.1f%% won, %4.0f steps: %s",
-                    100 * wins / len(episodes),
-                    length,
-                    lineup_label(lineup),
+                    "  %6.1f%% won, %.2f kills, %.2f deaths, %4.0f steps: %s",
+                    100 * sum(e.won for e in episodes) / count,
+                    sum(e.kills for e in episodes) / count,
+                    sum(e.deaths for e in episodes) / count,
+                    sum(e.steps for e in episodes) / count,
+                    label,
                 )
         self._log_scenarios()
 
@@ -853,8 +944,8 @@ class LineupTrainer:
         replace_text(report, json.dumps(result.to_dict(), indent=2) + "\n")
         evaluations = [
             (
-                _cell_evaluation(cell, played[cell.cell.opponents]),
-                played[cell.cell.opponents],
+                _cell_evaluation(cell, played[_played_key(cell.cell)]),
+                played[_played_key(cell.cell)],
             )
             for cell in result.cells
             if cell.cell.episodes is not None
@@ -879,9 +970,9 @@ class LineupTrainer:
 
     def _run_gate(
         self, model_id: str
-    ) -> tuple[GateResult, dict[tuple[str, ...], PolicyEvaluation]]:
+    ) -> tuple[GateResult, dict[PlayedKey, PolicyEvaluation]]:
         """Run the spec's gate on the learner, and the episodes each opponent
-        cell played, by its opponents.
+        cell played, by its opponents and format (`_played_key`).
 
         Raises:
             _EndRun: If the stop file appears before a map of a cell, or after a
@@ -898,14 +989,21 @@ class LineupTrainer:
             config,
             state.policies,
         )
-        played: dict[tuple[str, ...], PolicyEvaluation] = {}
+        played: dict[PlayedKey, PolicyEvaluation] = {}
 
         def play(
-            opponents: tuple[str, ...], rooms: list[list[Any]], seed: int
+            opponents: tuple[str, ...],
+            rooms: list[list[Any]],
+            seed: int,
+            team: bool = False,
+            kill_target: GateKillTarget | None = None,
         ) -> PolicyEvaluation:
             self._check_gate_stop(model_id)
-            evaluation = player(opponents, rooms, seed)
-            _extend(played.setdefault(opponents, PolicyEvaluation()), evaluation)
+            evaluation = player(
+                opponents, rooms, seed, team=team, kill_target=kill_target
+            )
+            key = (opponents, team, kill_target)
+            _extend(played.setdefault(key, PolicyEvaluation()), evaluation)
             return evaluation
 
         def on_cell(result: CellResult) -> None:
@@ -1057,6 +1155,8 @@ class LineupTrainer:
             "free_for_all_reward": spec.free_for_all_reward.model_dump(),
             "team_reward": spec.team_reward.model_dump(),
         }
+        if spec.kill_target is not None:
+            hyperparameters["kill_target"] = spec.kill_target.model_dump()
         model_id = state.registry.register_sb3_model(
             model=state.learner,
             generation=generation,
@@ -1076,8 +1176,14 @@ class LineupTrainer:
             notes=spec.notes,
             evaluations=[evaluation for evaluation, _ in evaluations],
             decision_ticks=spec.decision_ticks,
+            recipe=spec.recipe,
         )
         return state.registry.get_metadata(model_id)
+
+
+def _played_key(cell: GateCell) -> PlayedKey:
+    """What tells an opponent cell's episodes from those of the others."""
+    return cell.opponents, cell.team, cell.kill_target
 
 
 def _cell_evaluation(
@@ -1089,6 +1195,8 @@ def _cell_evaluation(
     return OpponentEvaluation(
         opponent=opponents[0] if len(set(opponents)) == 1 else ",".join(opponents),
         num_opponents=len(opponents),
+        teammate=result.cell.teammate,
+        kill_target=result.cell.kills,
         episodes=played.episodes,
         wins=played.wins,
         losses=played.losses,

@@ -33,6 +33,8 @@ class EpisodeMetrics(BaseModel):
         catches: Arrows the agent caught
         shots: Arrows the agent shot
         dashes: Dashes the agent started
+        arrow_pickups: Arrows the agent picked up
+        item_pickups: Items the agent took, hot potatoes excepted
         timestamp: When the episode completed
     """
 
@@ -55,6 +57,8 @@ class EpisodeMetrics(BaseModel):
     catches: int = Field(ge=0, default=0, description="Number of arrows caught")
     shots: int = Field(ge=0, default=0, description="Number of arrows shot")
     dashes: int = Field(ge=0, default=0, description="Number of dashes started")
+    arrow_pickups: int = Field(ge=0, default=0, description="Number of arrow pickups")
+    item_pickups: int = Field(ge=0, default=0, description="Number of item pickups")
     timestamp: datetime = Field(
         default_factory=datetime.now,
         description="Episode completion timestamp",

@@ -7,7 +7,7 @@ import (
 	"go-ws-server/pkg/server/game_objects"
 )
 
-// The middle of the default map, clear of its blocks and of every spawn location.
+// The middle of the flat test map, clear of its blocks and of every spawn location.
 const openX, openY = 400.0, 200.0
 
 // joinAt adds a player to the room and puts it at (x, y).
@@ -80,6 +80,7 @@ func TestArrow_AlreadyTaken_HasNoEffect(t *testing.T) {
 		// between runs before the tick after that
 		between    func(room *GameRoom, joiner *game_objects.PlayerGameObject)
 		wantArrows int
+		wantStats  PlayerStats
 	}{
 		{
 			name:     "picked up by the joiner",
@@ -88,6 +89,7 @@ func TestArrow_AlreadyTaken_HasNoEffect(t *testing.T) {
 				joiner.SetState(constants.StateArrowCount, 1)
 			},
 			wantArrows: 2,
+			wantStats:  PlayerStats{ActionCounts: game_objects.ActionCounts{ArrowPickups: 1}},
 		},
 		{
 			name:     "killed another player",
@@ -126,7 +128,7 @@ func TestArrow_AlreadyTaken_HasNoEffect(t *testing.T) {
 				if got := storedArrowCount(t, joiner); got != tt.wantArrows {
 					t.Errorf("joiner has %d arrows after tick %d, want %d", got, tick, tt.wantArrows)
 				}
-				assertStats(t, room, "joiner", PlayerStats{})
+				assertStats(t, room, "joiner", tt.wantStats)
 				clock.Advance(testTickInterval)
 				applyEvent(room, roomTick(room))
 			}

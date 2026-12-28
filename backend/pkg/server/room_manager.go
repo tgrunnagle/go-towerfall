@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"time"
 )
 
 var (
@@ -12,25 +13,32 @@ var (
 	errTooManyRooms = errors.New("too many rooms")
 	// errTooManyOpenRooms is the refusal of a room because its creator has too many
 	errTooManyOpenRooms = errors.New("too many open rooms of one client")
+	// errRoomCodeTaken is the refusal of a room because another room has its code
+	errRoomCodeTaken = errors.New("room code taken")
 )
 
 type RoomManager struct {
 	gameRooms map[string]*GameRoom
 	// steppedRooms counts the stepped rooms in gameRooms
 	steppedRooms int
-	roomLock     sync.Mutex
+	// listVersion is the version of the last list that listRooms returned
+	listVersion int64
+	roomLock    sync.Mutex
 }
 
 func NewRoomManager() *RoomManager {
 	return &RoomManager{
 		gameRooms: make(map[string]*GameRoom),
+		// So that the versions also rise when the server restarts
+		listVersion: time.Now().UnixNano(),
 	}
 }
 
 // AddGameRoomBelowLimit adds a room. It returns errTooManyRooms if maxRooms rooms of its
 // kind, stepped or not, already exist, and errTooManyOpenRooms if the client that created it
-// has MaxOpenRoomsPerClient. If the room is added, onAdd runs before anyone can find it. onAdd must
-// not use the RoomManager.
+// has MaxOpenRoomsPerClient. Below the limits it returns errRoomCodeTaken if a room with the
+// same code exists. If the room is added, onAdd runs before anyone can find it. onAdd must not
+// use the RoomManager.
 func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd func()) error {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
@@ -43,6 +51,9 @@ func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd 
 	}
 	if existing >= maxRooms {
 		return errTooManyRooms
+	}
+	if _, taken := s.roomByCodeLocked(room.RoomCode); taken {
+		return errRoomCodeTaken
 	}
 	onAdd()
 	s.addLocked(room)
@@ -108,7 +119,11 @@ func (s *RoomManager) GetGameRoom(roomID string) (*GameRoom, bool) {
 func (s *RoomManager) GetGameRoomByCode(roomCode string) (*GameRoom, bool) {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
+	return s.roomByCodeLocked(roomCode)
+}
 
+// roomByCodeLocked is GetGameRoomByCode for a caller that holds roomLock.
+func (s *RoomManager) roomByCodeLocked(roomCode string) (*GameRoom, bool) {
 	roomCode = strings.ToUpper(roomCode)
 	for _, room := range s.gameRooms {
 		if room.RoomCode == roomCode {
@@ -127,6 +142,20 @@ func (s *RoomManager) GetGameRoomIDs() []string {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// listRooms returns the ID and code of every room, and a version that is higher with each
+// call. Both come from one hold of roomLock, so a list with a higher version is never older.
+func (s *RoomManager) listRooms() (version int64, rooms []roomEntry) {
+	s.roomLock.Lock()
+	defer s.roomLock.Unlock()
+
+	s.listVersion++
+	rooms = make([]roomEntry, 0, len(s.gameRooms))
+	for _, room := range s.gameRooms {
+		rooms = append(rooms, roomEntry{ID: room.ID, Code: room.RoomCode})
+	}
+	return s.listVersion, rooms
 }
 
 // GetTrainingRooms returns all active training game rooms.

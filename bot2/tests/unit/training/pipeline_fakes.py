@@ -163,6 +163,11 @@ class FakeTrainer:
         self, registry: ModelRegistry, steps: int, passes: bool
     ) -> ModelMetadata:
         run, spec = self.run_, self.run_.spec_file.spec
+        network = (
+            registry.get_metadata(spec.init_model_id).hyperparameters.get("network")
+            if spec.network is None and spec.init_model_id is not None
+            else spec.network and spec.network.model_dump(mode="json")
+        )
         model_id = registry.register_sb3_model(
             model=_model(),
             opponent_model_id=spec.init_model_id,
@@ -176,10 +181,15 @@ class FakeTrainer:
                 average_deaths=0.0,
                 kills_deaths_ratio=0.0,
             ),
-            hyperparameters={"lineup_spec": {"name": run.spec_file.name}},
+            hyperparameters={
+                "lineup_spec": {"name": run.spec_file.name},
+                # As a real run records its learner's, though every fake saves _model
+                "network": network,
+            },
             training_duration_seconds=1.0,
             notes=spec.notes,
             decision_ticks=spec.decision_ticks,
+            recipe=spec.recipe,
         )
         report = run.directory / GATES_DIR / f"{model_id}.json"
         report.parent.mkdir(parents=True, exist_ok=True)

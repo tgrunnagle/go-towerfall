@@ -1,0 +1,37 @@
+# The balance evaluation (bot model balance, bot.training.balance).
+#
+# The easy, medium and hard champions play each other 1v1, each pairing from both
+# sides, and each pairing's harder bot's decisive win rate is compared with its
+# target. The report says which difficulty to train further or downgrade to an
+# earlier champion. It starts no training and records nothing in the registry.
+#
+#   uv run python -m bot.cli model balance --config config/balance.yaml \
+#       --registry <out>/champions --server http://localhost:<backend port> \
+#       --report balance.json
+#
+# Each difficulty plays its newest champion, or the one --easy, --medium or --hard
+# names. Exits 0 when every pairing is on target, 1 otherwise and 2 on an error.
+# Unknown keys are refused.
+
+# The harder bot's decisive win rate each pairing should have. Only the pairings
+# named here play; leave targets out to play all three at these defaults.
+targets:
+  medium_easy: 0.75
+  hard_medium: 0.75
+  hard_easy: 0.90
+tolerance: 0.05              # each band is its target ± this, inside [0, 1]
+
+episodes: 3584               # per pairing, half with each bot as the agent; even
+
+# The scenarios the pairings play; every map with every switch either by default.
+scenarios:
+  item_drops: either
+  sudden_death: either
+  jump_pads: either
+  spikes: either
+  crumbling_platforms: either
+
+num_envs: 16                 # rooms each map's eval env plays at once
+max_episode_steps: 750       # server steps before an episode is a draw
+ticks_per_step: 4            # every champion plays at its own interval, a multiple of this
+seed: 0

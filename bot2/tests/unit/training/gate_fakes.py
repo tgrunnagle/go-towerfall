@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from bot.models.scenarios import Scenario
-from bot.training.champion_gate import CellPlayer, GateConfig
+from bot.training.champion_gate import CellPlayer, GateConfig, GateKillTarget
 from bot.training.policy_rollout import PolicyEvaluation
 from tests.unit.fake_training_server import LAYOUTS
 
@@ -57,6 +57,8 @@ def scripted_evaluation(rooms: list[list[Scenario]], win: bool) -> PolicyEvaluat
             evaluation.catches.append(0)
             evaluation.shots.append(1)
             evaluation.dashes.append(0)
+            evaluation.arrow_pickups.append(0)
+            evaluation.item_pickups.append(0)
             evaluation.scenarios.append(scenario.as_info())
     return evaluation
 
@@ -90,7 +92,11 @@ class ScriptedGates:
         win = self.passes[number] if number < len(self.passes) else True
 
         def play(
-            opponents: tuple[str, ...], rooms: list[list[Scenario]], seed: int
+            opponents: tuple[str, ...],
+            rooms: list[list[Scenario]],
+            seed: int,
+            team: bool = False,
+            kill_target: GateKillTarget | None = None,
         ) -> PolicyEvaluation:
             if self.on_play is not None:
                 self.on_play(number)

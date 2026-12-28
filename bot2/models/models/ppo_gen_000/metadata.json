@@ -1,0 +1,225 @@
+{
+  "model_id": "ppo_gen_000",
+  "generation": 0,
+  "created_at": "2026-12-27T06:42:10.622167Z",
+  "training_duration_seconds": 4745.376451436023,
+  "opponent_model_id": "ppo_gen_004",
+  "training_metrics": {
+    "total_episodes": 318216,
+    "total_timesteps": 60088320,
+    "average_reward": 0.7169072265624999,
+    "average_episode_length": 49.6943359375,
+    "win_rate": 0.876953125,
+    "average_kills": 0.8837890625,
+    "average_deaths": 0.1171875,
+    "kills_deaths_ratio": 7.541666666666667
+  },
+  "hyperparameters": {
+    "core": {
+      "learning_rate": 0.0003,
+      "n_steps": 256,
+      "batch_size": 4096,
+      "n_epochs": 4,
+      "gamma": 0.998,
+      "gae_lambda": 0.98,
+      "clip_range": 0.2,
+      "clip_range_vf": null,
+      "ent_coef": 0.007896908800000001,
+      "vf_coef": 0.5,
+      "max_grad_norm": 0.5
+    },
+    "network": {
+      "kind": "slots",
+      "hidden_sizes": [
+        256,
+        256
+      ],
+      "activation": "relu",
+      "ortho_init": true
+    },
+    "training": {
+      "device": "auto",
+      "normalize_advantage": true,
+      "target_kl": null
+    },
+    "lineup_spec": {
+      "name": "hard-champion-0",
+      "sha256": "1a7b3f244ee0027d37972daaf7fda88de00c69247b2cc179a6e8c229ebc6014f"
+    },
+    "learning_rate_schedule": {
+      "start": 0.0003,
+      "floor": 0.1
+    },
+    "entropy_schedule": {
+      "start": 0.01,
+      "end": 0.003
+    },
+    "planned_steps": 200000000,
+    "num_envs": 720,
+    "one_v_one_reward": {
+      "kill_reward": 1.0,
+      "death_penalty": -1.0,
+      "timestep_penalty": -0.001,
+      "stomp_kill_reward": null,
+      "win_reward": 0.0,
+      "teammate_kill_reward": 0.0,
+      "item_pickup_reward": 0.0,
+      "arrows_held_reward": 0.0,
+      "arrows_held_cap": 2,
+      "self_landing_penalty": 0.0,
+      "self_landing_radius_px": 60.0
+    },
+    "free_for_all_reward": {
+      "kill_reward": 0.3,
+      "death_penalty": -1.0,
+      "timestep_penalty": -0.001,
+      "stomp_kill_reward": null,
+      "win_reward": 1.0,
+      "teammate_kill_reward": 0.0,
+      "item_pickup_reward": 0.0,
+      "arrows_held_reward": 0.0,
+      "arrows_held_cap": 2,
+      "self_landing_penalty": 0.0,
+      "self_landing_radius_px": 60.0
+    },
+    "team_reward": {
+      "kill_reward": 1.0,
+      "death_penalty": -1.0,
+      "timestep_penalty": -0.001,
+      "stomp_kill_reward": null,
+      "win_reward": 0.0,
+      "teammate_kill_reward": 0.25,
+      "item_pickup_reward": 0.0,
+      "arrows_held_reward": 0.0,
+      "arrows_held_cap": 2,
+      "self_landing_penalty": 0.0,
+      "self_landing_radius_px": 60.0
+    },
+    "kill_target": {
+      "kills": 5,
+      "max_episode_steps": 1500,
+      "reward": {
+        "kill_reward": 1.0,
+        "death_penalty": -1.0,
+        "timestep_penalty": -0.002,
+        "stomp_kill_reward": null,
+        "win_reward": 1.0,
+        "teammate_kill_reward": 0.0,
+        "item_pickup_reward": 0.02,
+        "arrows_held_reward": 0.05,
+        "arrows_held_cap": 2,
+        "self_landing_penalty": -0.02,
+        "self_landing_radius_px": 60.0
+      }
+    }
+  },
+  "architecture": {
+    "observation_size": 581,
+    "action_size": 28,
+    "action_dims": [
+      3,
+      2,
+      2,
+      2,
+      3,
+      16
+    ],
+    "hidden_size": 256,
+    "actor_hidden": 128,
+    "critic_hidden": 128
+  },
+  "checkpoint_path": "models/ppo_gen_000/model.zip",
+  "format": "sb3",
+  "notes": "Champion 0 of the hard lineage of config/mechanics.yaml, shipped as easy",
+  "evaluations": [
+    {
+      "opponent": "rule_based",
+      "num_opponents": 1,
+      "teammate": null,
+      "kill_target": null,
+      "episodes": 1024,
+      "wins": 898,
+      "losses": 120,
+      "draws": 6,
+      "win_rate": 0.876953125,
+      "win_rate_low": 0.8554128710014861,
+      "win_rate_high": 0.8956757267339694,
+      "play": {
+        "wins_by_arrow": 678,
+        "wins_by_stomp": 220,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 101,
+        "losses_by_stomp": 16,
+        "losses_by_other": 3,
+        "trades": 7,
+        "avg_catches": 0.076171875,
+        "avg_shots": 2.431640625,
+        "avg_dashes": 1.693359375,
+        "avg_arrow_pickups": 0.9072265625,
+        "avg_item_pickups": 0.0078125
+      }
+    },
+    {
+      "opponent": "rule_based",
+      "num_opponents": 2,
+      "teammate": null,
+      "kill_target": null,
+      "episodes": 224,
+      "wins": 139,
+      "losses": 85,
+      "draws": 0,
+      "win_rate": 0.6205357142857143,
+      "win_rate_low": 0.555461983562558,
+      "win_rate_high": 0.6815449258888808,
+      "play": {
+        "wins_by_arrow": 70,
+        "wins_by_stomp": 41,
+        "wins_without_kill": 28,
+        "losses_by_arrow": 65,
+        "losses_by_stomp": 15,
+        "losses_by_other": 5,
+        "trades": 5,
+        "avg_catches": 0.16517857142857142,
+        "avg_shots": 4.299107142857143,
+        "avg_dashes": 2.96875,
+        "avg_arrow_pickups": 2.3080357142857144,
+        "avg_item_pickups": 0.022321428571428572
+      }
+    },
+    {
+      "opponent": "rule_based",
+      "num_opponents": 1,
+      "teammate": null,
+      "kill_target": 5,
+      "episodes": 448,
+      "wins": 417,
+      "losses": 31,
+      "draws": 0,
+      "win_rate": 0.9308035714285714,
+      "win_rate_low": 0.9034555338547064,
+      "win_rate_high": 0.9508264105411436,
+      "play": {
+        "wins_by_arrow": 229,
+        "wins_by_stomp": 188,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 24,
+        "losses_by_stomp": 7,
+        "losses_by_other": 0,
+        "trades": 42,
+        "avg_catches": 0.9174107142857143,
+        "avg_shots": 14.058035714285714,
+        "avg_dashes": 9.75,
+        "avg_arrow_pickups": 8.040178571428571,
+        "avg_item_pickups": 0.1875
+      }
+    }
+  ],
+  "git_commit": null,
+  "decision_ticks": 4,
+  "difficulty": "easy",
+  "champion": 0,
+  "recipe": {
+    "version": 3,
+    "fingerprint": "9fe85046d93b65cdb794b41671b6931712e0f2c6b281c147c515668d0d017548"
+  }
+}

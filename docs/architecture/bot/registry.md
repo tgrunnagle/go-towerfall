@@ -15,7 +15,7 @@
 | Reference | Description |
 |-----------|-------------|
 | [model_registry.py](../../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `check_model_spaces()`, `check_checkpoint_spaces()`; `ModelNotFoundError`, `ModelFileMissingError`, `ModelAlreadyExistsError`, `LegacyModelError`, `ModelSpaceMismatchError` |
-| [model_metadata.py](../../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `Difficulty`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation`, `PlayCounts` |
+| [model_metadata.py](../../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `Difficulty`, `RecipeVersion`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation`, `PlayCounts` |
 | [code_version.py](../../../bot2/src/bot/training/registry/code_version.py) | `checkout_commit()` - The commit of the checkout the process runs from |
 | [storage_backend.py](../../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend`, `RegistryIndex` - File-based persistence and the index |
 
@@ -72,7 +72,13 @@ the index replaces the file whole.
   `models/<id>/model.zip`. It is the only format that can be registered or loaded:
   `register_sb3_model(model: PPO, ...)` and `get_sb3_model(model_id, env=None)`, which returns
   `(PPO, ModelMetadata)`. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue
-  training the loaded model.
+  training the loaded model. Without one the model is for inference, and its learning-rate schedules
+  are replaced (`_INFERENCE_SCHEDULES`) instead of unpickled: the lineup trainer saves its
+  `LearningRate` schedule in its checkpoints, and the Bot Service's image, which has no training
+  dependencies, cannot import it. An archive of a [slot
+  network](training.md#network-kinds-slot_networkpy) names the class `bot.slot_network.SlotExtractor`,
+  which loading imports: a registered or shipped slot model needs that module, under that name and
+  with that shape, for as long as it is to load. The module needs no training dependencies.
 - **Native model** (`format: native`): a checkpoint of the in-repo network this project used before
   SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed
   parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`);
@@ -103,9 +109,12 @@ written before `play` existed loads with `None` there. One without `num_opponent
 When the seats had different opponents, `opponent` lists them comma-separated, one per seat, as
 `bot model evaluate --opponent` takes them (`ppo_gen_001,ppo_gen_002`), and `num_opponents` is the
 length of the list; `opponent_label` shows it as `ppo_gen_001 + ppo_gen_002`. `teammate` names who
-played the model's teammate in a 2v2 room with teams (a lineup run's evaluation with a teammate), or
-is `None` (also in metadata written before it existed); `opponent_label` adds it after `with`, as
-`rule_based x2 with latest`.
+played the model's teammate in a 2v2 room with teams (a lineup run's evaluation with a teammate, or
+`itself`, a copy of the model, in a champion gate's 2v2 cell, whose wins, losses and draws are the
+whole team's), or is `None` (also in metadata written before it existed); `opponent_label` adds it
+after `with`, as `rule_based x2 with latest`. `kill_target` is the kills a champion gate's
+[kill-target cell](champion-gate.md#champion-gate-trainingchampion_gatepy) was played to, or `None`
+for one-life and last-one-standing matches; the label adds it, as `ppo_gen_000, first to 5`.
 
 `ModelMetadata.decision_ticks` (**decision ticks**) is the model's decision interval in 20 ms ticks:
 a live bot of it decides at most every `20 × decision_ticks` ms (`decision_interval_ms`; see
@@ -128,7 +137,21 @@ and `bot model list` adds a `Champion` column (such as `medium 2`, blank for oth
 registry holds a champion. The [champion
 pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) promotes them
 (`register_copy()`), once the [champion
-gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) has passed them.
+gate](champion-gate.md#champion-gate-trainingchampion_gatepy) has passed them. The
+[shipped models](bots-and-service.md#bot-service-service) are the champions 0, 1 and 2 of one hard
+lineage, each copied with the difficulty it plays and champion 0 as tags, so
+that [balance](balance.md) and `bot model list` treat it as its difficulty's champion.
+
+`ModelMetadata.recipe` (`RecipeVersion`) is the
+[recipe](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) that trained the
+model: `version`, the pipeline config's `recipe_version`, and `fingerprint`, the SHA-256 of its
+settings. The lineup trainer copies it from its spec (`register_sb3_model(recipe=)`), so every
+snapshot of a pipeline run has it, and `register_copy()` keeps it, so a champion has its snapshot's.
+It is `None` for a model trained without one, such as by `bot train start` or a lineup spec that
+leaves it out, and in metadata written before it existed, the shipped models' included; it is not
+part of the model's ID. `bot model list` prints the version in its `Recipe` column and
+`bot model show` the version and fingerprint as `Recipe Version`; both print `unversioned` for
+`None`.
 
 `ModelMetadata.git_commit` is the commit of the checkout that trained the model, read once per
 process: at setup for the CLI orchestrator, and at the first registration for the lineup trainer and
@@ -140,8 +163,10 @@ checkout had uncommitted changes.
 `NetworkArchitecture.action_dims` (SB3 entries) lists the choices per action component, read from
 the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is the total number of
 logits, the sum of `action_dims`. For an SB3 model `observation_size` is read from its observation
-space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults and do not describe
-its network.
+space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults (256, 128 and 128)
+and do not describe its network. Its network is in its `hyperparameters` (`network`), from which
+`bot model show` prints `Network`, the kind (`mlp` for a model recorded before there were kinds), and
+`Hidden Sizes` (each `unknown` if not recorded); for a native model it prints the three fields.
 
 ## Metrics Logging (`training/metrics/`)
 

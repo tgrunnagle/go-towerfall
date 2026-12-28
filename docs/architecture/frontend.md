@@ -47,6 +47,7 @@ Each heading of the old single file, in its old order, with the topic file that 
   - [Routing (App.js)](frontend/react-app.md#routing-appjs)
   - [LandingPage (pages/LandingPage.js)](frontend/react-app.md#landingpage-pageslandingpagejs)
   - [GamePage (pages/GamePage.js)](frontend/react-app.md#gamepage-pagesgamepagejs)
+  - [BotsTeamsDialog (components/BotsTeamsDialog.js)](frontend/react-app.md#botsteamsdialog-componentsbotsteamsdialogjs)
   - [BotsPanel (components/BotsPanel.js)](frontend/react-app.md#botspanel-componentsbotspaneljs)
   - [TeamsPanel (components/TeamsPanel.js)](frontend/react-app.md#teamspanel-componentsteamspaneljs)
   - [GameWrapper (components/GameWrapper.js)](frontend/react-app.md#gamewrapper-componentsgamewrapperjs)
